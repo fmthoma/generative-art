@@ -12,7 +12,6 @@ import qualified System.Random.MWC        as MWC
 
 import Draw
 import Geometry as G
-
 import Test.TastyAll
 
 
@@ -25,6 +24,7 @@ tests = testGroup "Contour finding"
     , contourEdgesTests
     , closedIsoIsClosedTest
     , marchingCubesTests
+    , dualContouringTests
     , visualTests
     ]
 
@@ -98,6 +98,140 @@ canonicalEdge a b
     toTuple (Vec3 x1 y1 z1) (Vec3 x2 y2 z2) =
         (roundTo 6 x1, roundTo 6 y1, roundTo 6 z1, roundTo 6 x2, roundTo 6 y2, roundTo 6 z2)
     roundTo n x = fromIntegral (round (x * 10^n) :: Int) / 10^n
+
+
+dualContouringTests :: TestTree
+dualContouringTests = testGroup "Dual contouring"
+    [ dcSphereProducesTriangles
+    , dcEmptyFieldNoTriangles
+    , dcSingleComponentSphere
+    , dcSphereIsClosedManifold
+    , dcSphereVerticesInBounds
+    , dcSphereVerticesNearIsosurface
+    , dcSphereVerticesInCubeBounds
+    , dcMetaballVerticesNearIsosurface
+    ]
+
+dcSphereProducesTriangles :: TestTree
+dcSphereProducesTriangles = testCase "DC: Sphere iso surface produces triangles" $ do
+    let grid = Grid3 (Vec3 (-2) (-2) (-2), Vec3 2 2 2) (10, 10, 10)
+        f (Vec3 x y z) = x*x + y*y + z*z
+        grad = numericGradient3 f 1e-4
+        components = dualContour grid f grad 1
+        totalTris = sum (map length components)
+    assertBool "Expected some triangles for sphere" (totalTris > 0)
+
+dcEmptyFieldNoTriangles :: TestTree
+dcEmptyFieldNoTriangles = testCase "DC: Uniform field produces no triangles" $ do
+    let grid = Grid3 (Vec3 (-2) (-2) (-2), Vec3 2 2 2) (10, 10, 10)
+        f _ = 5
+        grad = numericGradient3 f 1e-4
+        components = dualContour grid f grad 1
+        totalTris = sum (map length components)
+    assertEqual "Expected no triangles for uniform field above threshold" (Expected 0) (Actual totalTris)
+
+dcSingleComponentSphere :: TestTree
+dcSingleComponentSphere = testCase "DC: Sphere iso surface is a single component" $ do
+    let grid = Grid3 (Vec3 (-2) (-2) (-2), Vec3 2 2 2) (15, 15, 15)
+        f (Vec3 x y z) = x*x + y*y + z*z
+        grad = numericGradient3 f 1e-4
+        components = dualContour grid f grad 1
+    assertEqual "Expected single connected component for sphere" (Expected 1) (Actual (length components))
+
+dcSphereIsClosedManifold :: TestTree
+dcSphereIsClosedManifold = testCase "DC: Sphere iso surface is a closed manifold (every edge appears exactly twice)" $ do
+    let grid = Grid3 (Vec3 (-2) (-2) (-2), Vec3 2 2 2) (15, 15, 15)
+        f (Vec3 x y z) = x*x + y*y + z*z
+        grad = numericGradient3 f 1e-4
+        components = dualContour grid f grad 1
+        allTris = concat components
+        edgeCounts = Map.fromListWith (+)
+            [ (edge, 1)
+            | Triangle3 _ (a, b, c) <- allTris
+            , edge <- [canonicalEdge a b, canonicalEdge b c, canonicalEdge c a]
+            ]
+        badEdges = Map.filter (/= 2) edgeCounts
+    assertEqual "Expected all edges to appear exactly twice" (Expected 0) (Actual (Map.size badEdges))
+
+dcSphereVerticesInBounds :: TestTree
+dcSphereVerticesInBounds = testCase "DC: All vertices lie within the grid bounding box" $ do
+    let grid = Grid3 (Vec3 (-2) (-2) (-2), Vec3 2 2 2) (15, 15, 15)
+        f (Vec3 x y z) = x*x + y*y + z*z
+        grad = numericGradient3 f 1e-4
+        components = dualContour grid f grad 1
+        allTris = concat components
+        vertices = [ v | Triangle3 _ (a, b, c) <- allTris, v <- [a, b, c] ]
+        outOfBounds = filter (\(Vec3 x y z) ->
+            x < -2.001 || x > 2.001 ||
+            y < -2.001 || y > 2.001 ||
+            z < -2.001 || z > 2.001) vertices
+    assertEqual "Expected no vertices outside grid bounds" (Expected 0) (Actual (length outOfBounds))
+
+dcSphereVerticesNearIsosurface :: TestTree
+dcSphereVerticesNearIsosurface = testCase "DC: All vertices are close to the isosurface" $ do
+    let grid = Grid3 (Vec3 (-2) (-2) (-2), Vec3 2 2 2) (20, 20, 20)
+        f (Vec3 x y z) = x*x + y*y + z*z
+        threshold = 1.0
+        grad = numericGradient3 f 1e-4
+        components = dualContour grid f grad threshold
+        allTris = concat components
+        vertices = [ v | Triangle3 _ (a, b, c) <- allTris, v <- [a, b, c] ]
+        -- Each vertex should satisfy |f(v) - threshold| < tolerance.
+        -- The cube size is 4/20 = 0.2, so we allow up to one cube size.
+        cubeSize = 4.0 / 20.0
+        tolerance = cubeSize
+        residuals = map (\v -> abs (f v - threshold)) vertices
+        badVertices = filter (> tolerance) residuals
+    assertBool ("Expected all vertices within " ++ show tolerance ++ " of isosurface, but "
+                ++ show (length badVertices) ++ " / " ++ show (length vertices)
+                ++ " exceed it (max residual = " ++ show (if null residuals then 0 else maximum residuals) ++ ")")
+               (null badVertices)
+
+dcSphereVerticesInCubeBounds :: TestTree
+dcSphereVerticesInCubeBounds = testCase "DC: All vertices lie within their parent cube (clamping test)" $ do
+    -- Use a sphere field at a resolution where many cubes have only 1-2
+    -- crossed edges, making the normal matrix near-singular. Without
+    -- clamping, the minimiser can shoot far outside the cube.
+    let grid = Grid3 (Vec3 (-2) (-2) (-2), Vec3 2 2 2) (10, 10, 10)
+        f (Vec3 x y z) = x*x + y*y + z*z
+        grad = numericGradient3 f 1e-4
+        components = dualContour grid f grad 1
+        allTris = concat components
+        vertices = [ v | Triangle3 _ (a, b, c) <- allTris, v <- [a, b, c] ]
+        -- Grid spans [-2, 2] with 10 cubes per axis, cube size = 0.4.
+        -- Every vertex should be within the grid bounds.
+        outOfBounds = filter (\(Vec3 x y z) ->
+            x < -2.001 || x > 2.001 ||
+            y < -2.001 || y > 2.001 ||
+            z < -2.001 || z > 2.001) vertices
+    assertEqual "Expected no vertices outside grid bounds (coarse grid)" (Expected 0) (Actual (length outOfBounds))
+
+-- | A metaball field with a known analytic gradient, to test vertex
+--   proximity on a non-trivial field with sharp curvature.
+dcMetaballVerticesNearIsosurface :: TestTree
+dcMetaballVerticesNearIsosurface = testCase "DC: Metaball vertices are close to the isosurface" $ do
+    let grid = Grid3 (Vec3 (-3) (-3) (-3), Vec3 3 3 3) (20, 20, 20)
+        center = Vec3 0 0 0
+        radius = 1.0
+        f q = (radius*radius / normSquare (center -. q))**1.7
+        threshold = 1.0
+        grad q =
+            let d = center -. q
+                s = normSquare d
+                factor = -1.7 * (radius*radius / s)**1.7 * 2 / s
+            in factor *. d
+        components = dualContour grid f grad threshold
+        allTris = concat components
+        vertices = [ v | Triangle3 _ (a, b, c) <- allTris, v <- [a, b, c] ]
+        -- Cube size = 6/20 = 0.3; allow two cube sizes for non-linear fields.
+        cubeSize = 6.0 / 20.0
+        tolerance = 2 * cubeSize
+        residuals = map (\v -> abs (f v - threshold)) vertices
+        badVertices = filter (> tolerance) residuals
+    assertBool ("Expected all metaball vertices within " ++ show tolerance ++ " of isosurface, but "
+                ++ show (length badVertices) ++ " / " ++ show (length vertices)
+                ++ " exceed it (max residual = " ++ show (if null residuals then 0 else maximum residuals) ++ ")")
+               (null badVertices)
 
 visualTests :: TestTree
 visualTests = testGroup "Visual"

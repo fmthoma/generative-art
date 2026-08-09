@@ -126,7 +126,7 @@ dualContour
     -> (Vec3 -> Double) -- ^ Scalar field
     -> (Vec3 -> Vec3)   -- ^ Gradient of the scalar field
     -> Double           -- ^ Iso-surface threshold
-    -> [[Quad3]]        -- ^ Quad mesh of the iso-surface, grouped by connected components
+    -> [[Triangle3]]        -- ^ Quad mesh of the iso-surface, grouped by connected components
 dualContour grid f gradient =
     let table = valueTable3 grid f
     in \threshold ->
@@ -137,7 +137,7 @@ dualContour grid f gradient =
             quadSlices = cubesToQuads grid tableThresholded minimisers
             triComponents = groupConnectedComponents
                               (map (concatMap quadToTriangle3) quadSlices)
-        in regroupTrianglesAsQuads triComponents
+        in triComponents
 
 
 -- | Serialise a list of connected components (as produced by
@@ -240,16 +240,22 @@ quadTriangle2 q@(Quad3 a _ c d) = Triangle3 (quadNormal q) (a, c, d)
 --   points and gradients on every crossed edge. The two lists are
 --   parallel and contain one entry per crossed edge (both empty when
 --   the surface does not cross the cell, in which case the zero vector
---   is returned).
+--   is returned). The result is clamped to the cube's bounding box so
+--   the minimiser can never escape the cell, even when the normal
+--   matrix is ill-conditioned.
 cellMinimiser
-    :: [Vec3]   -- ^ Crossing points @p_e@ on the crossed edges
+    :: (Vec3, Vec3) -- ^ Cube bounding box (min, max)
+    -> [Vec3]   -- ^ Crossing points @p_e@ on the crossed edges
     -> [Vec3]   -- ^ Field gradients @\nabla f(p_e)@ at the crossing points
-    -> Vec3     -- ^ The minimiser vertex (or centroid on degeneracy)
-cellMinimiser points gradients
+    -> Vec3     -- ^ The minimiser vertex (clamped to cube, or centroid on degeneracy)
+cellMinimiser bounds points gradients
     | null points = zero
     | otherwise   =
         let (a, b) = foldl' addTerm (zeroMatrix, zero) (zip gradients points)
-        in solveLinear3 a b (centroid points)
+            cent   = centroid points
+            sol   = solveLinear3 a b cent
+            clamped = clampVec3 bounds sol
+        in if isNaNVec3 clamped then cent else clamped
   where
     addTerm (m, r) (n, p) =
         let Vec3 nx ny nz = n
@@ -270,6 +276,11 @@ centroid :: [Vec3] -> Vec3
 centroid [] = zero
 centroid xs  = vsum xs /. fromIntegral (length xs)
 
+-- | Increment all three components of an 'IVec3' by 1 (gives the
+--   diagonally opposite corner of a cube).
+incIVec3 :: IVec3 -> IVec3
+incIVec3 (IVec3 i j k) = IVec3 (i+1) (j+1) (k+1)
+
 -- | A 3x3 matrix stored as three rows of three doubles.
 type Matrix3 = (Vec3, Vec3, Vec3)
 
@@ -279,18 +290,35 @@ zeroMatrix = (zero, zero, zero)
 addMatrix :: Matrix3 -> Matrix3 -> Matrix3
 addMatrix (a1, b1, c1) (a2, b2, c2) = (a1 +. a2, b1 +. b2, c1 +. c2)
 
+-- | Clamp each component of a 'Vec3' to the given (min, max) bounds.
+clampVec3 :: (Vec3, Vec3) -> Vec3 -> Vec3
+clampVec3 (Vec3 lox loy loz, Vec3 hix hiy hiz) (Vec3 x y z) =
+    Vec3 (clamp lox hix x) (clamp loy hiy y) (clamp loz hiz z)
+  where
+    clamp lo hi v = max lo (min hi v)
+
+-- | Check whether any component is @NaN@.
+isNaNVec3 :: Vec3 -> Bool
+isNaNVec3 (Vec3 x y z) = isNaN x || isNaN y || isNaN z
+
 -- | Solve the 3x3 linear system @A x = b@ by Cramer's rule. Returns
---   the @fallback@ when @A@ is (near) singular — this is the
---   degenerate case that happens when all crossed edges of a cell are
---   parallel, so their gradients span fewer than three dimensions.
+--   the @fallback@ when @A@ is (near) singular — the singularity test
+--   is /relative/ to the matrix's Frobenius norm so that even
+--   moderately ill-conditioned matrices (not just exactly singular
+--   ones) fall back to the centroid rather than producing extrapolated
+--   vertices far outside the cell.
 solveLinear3 :: Matrix3 -> Vec3 -> Vec3 -> Vec3
-solveLinear3 (Vec3 a00 a01 a02
-             ,Vec3 a10 a11 a12
-             ,Vec3 a20 a21 a22) (Vec3 b0 b1 b2) fallback =
+solveLinear3 m@(Vec3 a00 a01 a02
+              ,Vec3 a10 a11 a12
+              ,Vec3 a20 a21 a22) (Vec3 b0 b1 b2) fallback =
     let detA = a00 * (a11*a22 - a12*a21)
              - a01 * (a10*a22 - a12*a20)
              + a02 * (a10*a21 - a11*a20)
-    in if abs detA <= 1e-12
+        frob = frobeniusNorm m
+        -- Relative threshold: the matrix is singular if |det| is tiny
+        -- compared to ||A||^3.  The 1e-10 factor is conservative.
+        threshold = 1e-10 * frob * frob * frob
+    in if abs detA <= max 1e-12 threshold
         then fallback
         else
             let inv = 1 / detA
@@ -304,6 +332,12 @@ solveLinear3 (Vec3 a00 a01 a02
                       - a01 * (a10*b2  - b1 *a20)
                       + b0  * (a10*a21 - a11*a20)) * inv )
             in Vec3 x y z
+
+frobeniusNorm :: Matrix3 -> Double
+frobeniusNorm (Vec3 a00 a01 a02, Vec3 a10 a11 a12, Vec3 a20 a21 a22) =
+    sqrt (a00*a00 + a01*a01 + a02*a02
+        + a10*a10 + a11*a11 + a12*a12
+        + a20*a20 + a21*a21 + a22*a22)
 
 
 -- | Precompute the minimiser vertex of every cube of the grid. Cubes
@@ -338,7 +372,10 @@ computeMinimisers grid f gradient threshold tolerance classified =
                         , testBit edgeBits ei
                         ]
                     grads = map gradient crossings
-                in cellMinimiser crossings grads
+                    cubeMin = fromGrid3 grid origin
+                    cubeMax = fromGrid3 grid (incIVec3 origin)
+                    bounds  = (cubeMin, cubeMax)
+                in cellMinimiser bounds crossings grads
 
 
 -- * Step 6: Generate quads from crossed edges
@@ -392,17 +429,21 @@ cubesToQuads grid nodes minimisers =
         -- edge are at cube indices (i, j', k') with
         -- j' in {j-1, j} ∩ [0..jMaxCubes] and
         -- k' in {k-1, k} ∩ [0..kMaxCubes].
+        -- The cubes are listed in CCW order when viewed from +x
+        -- (looking down the edge in the j-k plane) so they trace a
+        -- proper loop around the edge, not a Z/bowtie pattern.
     xEdgeQuads i = concat
-        [ let cubes = [ (i, j', k') | j' <- [j-1, j], k' <- [k-1, k] ]
+        [ let cubes = [ (i, j-1, k-1), (i, j, k-1), (i, j, k), (i, j-1, k) ]
           in emitQuadForEdge (IVec3 i j k) (IVec3 (i+1) j k) cubes
         | j <- [0 .. jMax], k <- [0 .. kMax]
         , edgeCrossed (IVec3 i j k) (IVec3 (i+1) j k)
         ]
 
     -- Y-aligned edges: from (i, j, k) to (i, j+1, k). The four sharing
-    -- cubes are at (i', j, k') with i' in {i-1, i} and k' in {k-1, k}.
+        -- cubes are at (i', j, k') with i' in {i-1, i} and k' in {k-1, k}.
+        -- CCW order when viewed from +y (i-k plane).
     yEdgeQuads i = concat
-        [ let cubes = [ (i', j, k') | i' <- [i-1, i], k' <- [k-1, k] ]
+        [ let cubes = [ (i-1, j, k-1), (i, j, k-1), (i, j, k), (i-1, j, k) ]
           in emitQuadForEdge (IVec3 i j k) (IVec3 i (j+1) k) cubes
         | j <- [0 .. jMaxCubes], k <- [0 .. kMax]
         , i >= 1, i <= iMaxCubes
@@ -410,9 +451,10 @@ cubesToQuads grid nodes minimisers =
         ]
 
     -- Z-aligned edges: from (i, j, k) to (i, j, k+1). The four sharing
-    -- cubes are at (i', j', k) with i' in {i-1, i} and j' in {j-1, j}.
+        -- cubes are at (i', j', k) with i' in {i-1, i} and j' in {j-1, j}.
+        -- CCW order when viewed from +z (i-j plane).
     zEdgeQuads i = concat
-        [ let cubes = [ (i', j', k) | i' <- [i-1, i], j' <- [j-1, j] ]
+        [ let cubes = [ (i-1, j-1, k), (i, j-1, k), (i, j, k), (i-1, j, k) ]
           in emitQuadForEdge (IVec3 i j k) (IVec3 i j (k+1)) cubes
         | j <- [0 .. jMax], k <- [0 .. kMaxCubes]
         , i >= 1, i <= iMaxCubes

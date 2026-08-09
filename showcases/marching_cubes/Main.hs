@@ -23,7 +23,7 @@ scaleFactor :: Double
 scaleFactor = 1
 
 resolution :: Int
-resolution = 10
+resolution = 50
 
 ball :: Double -> Vec3 -> Vec3 -> Double
 ball radius center q = (radius^2 / normSquare (center -. q))**1.7
@@ -62,8 +62,8 @@ main = do
         grid = Grid3 (negateV (Vec3 300 300 300), Vec3 300 300 300) (resolution, resolution, resolution)
         components = dualContour grid metaballField metaballGradient 1
         normal = Vec3 1 1 1
-        triangles = components >>= concatMap quadToTriangle3
-        resultingPolys = occlusionCullingProjection normal (backfaceCulling normal triangles)
+        triangles = concat components
+        resultingPolys = projection normal triangles --occlusionCullingProjection normal (backfaceCulling normal triangles)
 
     putStrLn $ "Components: " ++ show (length components)
     putStrLn $ "Total triangles: " ++ show (length resultingPolys)
@@ -78,4 +78,4 @@ main = do
             setColor (inferno 0.75)
             C.setLineWidth 0.5
             C.stroke
-    writeQuadSTL (printf "out/dual_contouring_%03d.stl" seed) components
+    writeSTL (printf "out/dual_contouring_%03d.stl" seed) components
