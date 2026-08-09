@@ -23,10 +23,22 @@ scaleFactor :: Double
 scaleFactor = 1
 
 resolution :: Int
-resolution = 100
+resolution = 10
 
 ball :: Double -> Vec3 -> Vec3 -> Double
 ball radius center q = (radius^2 / normSquare (center -. q))**1.7
+
+-- | Gradient of a single 'ball' contribution with respect to the query
+--   point @q@. From @b(q) = (r^2 / |c - q|^2)^1.7@ we get, writing
+--   @d = c - q@ and @s = |d|^2@,
+--
+--   @db/dq = -1.7 * (r^2 / s)^1.7 * 2 / s * d@.
+ballGradient :: Double -> Vec3 -> Vec3 -> Vec3
+ballGradient radius center q =
+    let d      = center -. q
+        s      = normSquare d
+        factor = -1.7 * (radius**2 / s)**1.7 * 2 / s
+    in factor *. d
 
 main :: IO ()
 main = do
@@ -40,13 +52,18 @@ main = do
         metaballField q
             | norm q > 200 = 0
             | otherwise    = vsum (zipWith ball radii centers) q
-        file = printf "out/marching_cubes_%03d.svg" seed
+        metaballGradient :: Vec3 -> Vec3
+        metaballGradient q
+            | norm q > 200 = zero
+            | otherwise    = vsum (zipWith ballGradient radii centers) q
+        file = printf "out/dual_contouring_%03d.svg" seed
         scaledWidth = round (scaleFactor * picWidth)
         scaledHeight = round (scaleFactor * picHeight)
         grid = Grid3 (negateV (Vec3 300 300 300), Vec3 300 300 300) (resolution, resolution, resolution)
-        components = isoSurfaces grid metaballField 1
+        components = dualContour grid metaballField metaballGradient 1
         normal = Vec3 1 1 1
-        resultingPolys = occlusionCullingProjection normal (components >>= backfaceCulling normal)
+        triangles = components >>= concatMap quadToTriangle3
+        resultingPolys = occlusionCullingProjection normal (backfaceCulling normal triangles)
 
     putStrLn $ "Components: " ++ show (length components)
     putStrLn $ "Total triangles: " ++ show (length resultingPolys)
@@ -61,4 +78,4 @@ main = do
             setColor (inferno 0.75)
             C.setLineWidth 0.5
             C.stroke
-    writeSTL (printf "out/marching_cubes_%03d.stl" seed) components
+    writeQuadSTL (printf "out/dual_contouring_%03d.stl" seed) components

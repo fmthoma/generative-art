@@ -333,6 +333,7 @@ library
       Geometry.Algorithms.Clipping.SutherlandHodgman
       Geometry.Algorithms.Contour.MarchingSquares
       Geometry.Algorithms.Contour.MarchingCubes
+      Geometry.Algorithms.Contour.DualContouring
       Geometry.Algorithms.Delaunay.Internal.Delaunator.Api
       Geometry.Algorithms.Delaunay.Internal.Delaunator.Raw
       Geometry.Algorithms.Sampling.PoissonDisc

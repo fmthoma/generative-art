@@ -4,9 +4,17 @@ module Geometry.Algorithms.Contour (
   , isoSurfaces
   , Grid3(..)
   , writeSTL
-) where
+  , dualContour
+  , Quad3(..)
+  , quadToTriangle3
+  , quadNormal
+  , quadVertices
+  , writeQuadSTL
+  , numericGradient3
+  ) where
 
 import Geometry.Algorithms.Contour.MarchingSquares
 import Geometry.Algorithms.Contour.MarchingCubes
+import Geometry.Algorithms.Contour.DualContouring
 import Geometry.LookupTable.Lookup2
 import Geometry.LookupTable.Lookup3
