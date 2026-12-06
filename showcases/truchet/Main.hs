@@ -7,6 +7,7 @@ import           Data.Traversable
 import qualified Data.Vector              as V
 import qualified Graphics.Rendering.Cairo as C
 import           System.Random.MWC
+import           Text.Printf
 
 import Draw
 import Geometry
@@ -55,29 +56,16 @@ main = do
             , V.fromList [ mkTile [(L, R, [1,2]), (UL, UR, [1..3]), (DL, DR, [1..2])] ]
             ]
 
-    render file scaledWidth scaledHeight $ do
-        C.scale scaleFactor scaleFactor
-        C.translate (picWidth / 2) (picHeight / 2)
-        cairoScope (setColor backgroundColor >> C.paint)
-
-        for_ configurations $ \(hex, tiles) -> cairoScope $ do
-            let Vec2 x y = toVec2 canvasSize hex in C.translate x y
+    for_ (zip [0 :: Int ..] configurations) $ \(i, (hex, tiles)) -> do
+        render (printf "out/truchet_%0d.svg" i) scaledWidth scaledHeight $ do
+            C.scale scaleFactor scaleFactor
+            C.translate (picWidth / 2) (picHeight / 2)
+            cairoScope (setColor backgroundColor >> C.paint)
 
             gen <- C.liftIO $ initialize (V.fromList [123, 987])
             tiling <- C.liftIO $ randomTiling tiles gen (hexagonsInRange 5 hexZero)
 
-            let paintOnHexagonalCanvas = do
-                    sketch (hexagon zero (canvasSize - 16))
-                    C.fillPreserve -- expects the content to be set as source
-                    setColor (colorScheme 9)
-                    C.setLineWidth 8
-                    C.stroke
-                drawTiling = do
-                    setColor (blend 0.5 backgroundColor white)
-                    C.paint
-                    for_ (strands tiling) drawStrand
-
-            grouped paintOnHexagonalCanvas drawTiling
+            for_ (strands tiling) drawStrand
 
 hexagon :: Vec2 -> Double -> Polygon
 hexagon origin sideLength = Polygon [ transform (rotateAround origin angle) bottomCorner | angle <- deg <$> [0, 60 .. 360]]
