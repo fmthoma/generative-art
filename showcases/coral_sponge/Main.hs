@@ -21,15 +21,26 @@ main = do
     gen <- initialize (V.fromList [width, height, count])
     let -- constructed so that we have roughly `count` points
         adaptiveRadius = sqrt (0.75 * width * height / fromIntegral count)
-        poissonBB = boundingBox [zero, Vec2 width height]
+        bb = boundingBox [zero, Vec2 width height]
         poissonK = 4
-        relax = V.toList . lloydRelaxation poissonBB 1
-    points <- relax . relax . relax <$> poissonDisc gen poissonBB adaptiveRadius poissonK
+        relax = V.toList . lloydRelaxation bb 1
+    points <- relax . relax . relax <$> poissonDisc gen bb adaptiveRadius poissonK
 
-    let voronoi = voronoiCells $ delaunayTriangulation points
+    let voronoi = clipCellsToBox bb $ voronoiCells $ delaunayTriangulation points
+
+    let cells = chaikin 0.25 . chaikin 0.1 . shrinkPolygon 0.5 <$> voronoi
 
     render "coral-sponge.svg" width height $ do
         C.setLineWidth 0.2
-        for_ voronoi $ \cell -> do
+        for_ cells $ \cell -> do
             sketch cell
             C.stroke
+
+chaikin :: Double -> Polygon -> Polygon
+chaikin _ (Polygon []) = Polygon []
+chaikin lambda (Polygon ps@(p:_)) = Polygon $ concat
+    [ [c, b]
+    | (a, d) <- zip ps (tail ps ++ [p])
+    , let b = lambda *. a +. (1-lambda) *. d
+    , let c = (1-lambda) *. a +. lambda *. d
+    ]
