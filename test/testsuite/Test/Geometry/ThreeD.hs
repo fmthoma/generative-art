@@ -1,5 +1,8 @@
 module Test.Geometry.ThreeD (tests) where
 
+import Graphics.Rendering.Cairo as Cairo hiding (transform)
+
+import Draw
 import Geometry.Core
 import Geometry.ThreeD
 
@@ -19,6 +22,8 @@ tests = testGroup "ThreeD.hs"
     , test_rotateAroundAxis
     , test_mirrorAlongPlane
     , test_transformNormal3
+    , test_extrudeVisual
+    , test_loftVisual
     ]
 
 test_mat3SemigroupAssociativity :: TestTree
@@ -78,7 +83,7 @@ test_mirrorAlongPlane = testGroup "mirrorAlongPlane"
         forAll genVec3 $ \support ->
         forAll genNonZeroVec3 $ \normal ->
         forAll genVec3 $ \u ->
-        choose (-10, 10) $ \distance ->
+        forAll (choose (-10, 10)) $ \distance ->
             let nHat = normal /. norm normal
                 uInPlane = u -. (u `dotProduct` nHat) *. nHat
                 p = support +. uInPlane
@@ -97,6 +102,126 @@ test_transformNormal3 = testProperty "Transformed normals stay perpendicular to 
         in  approxEqual (Tolerance 1e-5)
                 (transformNormal3 trafo nHat `dotProduct` (transform3 trafo q -. transform3 trafo p))
                 0
+
+
+
+-- | Isometric view direction: looking along the diagonal of the unit cube
+-- foreshortens all three coordinate axes by the same factor. The projection
+-- plane is the plane through the origin perpendicular to this direction.
+isometricDirection :: Vec3
+isometricDirection = Vec3 1 1 1
+
+-- | Project 3D geometry isometrically onto a 2D drawing plane.
+isometric :: Projection a b => a -> b
+isometric = projection isometricDirection
+
+-- | Regular hexagon of the given radius, centered around the origin.
+regularHexagon :: Double -> Polygon3
+regularHexagon radius = Polygon3
+    [ Vec3 (radius * cos a) (radius * sin a) 0
+    | k <- [0 .. 5 :: Int]
+    , let a = fromIntegral k * pi / 3
+    ]
+
+-- | Regular hexagon of the given radius, rotated around the Z axis, with its
+-- center at the given height above the drawing plane.
+hexagonAt :: Double -> Angle -> Double -> Polygon3
+hexagonAt radius rotation z =
+    transform3 (translate3 (Vec3 0 0 z) <> rotateZ rotation) (regularHexagon radius)
+
+test_extrudeVisual :: TestTree
+test_extrudeVisual = testVisual "Extrude a polygon along a vector" 420 360 "docs/geometry/threed/extrude" $ \_ -> do
+    let polygon = transform3 (rotateX (deg 25)) (regularHexagon 50)
+        vec = Vec3 30 (-50) 95
+        Solid (bottom : top : walls) = extrude vec polygon
+
+    setFontSize 14
+    setColor black
+    moveTo 10 30
+    showText "extrude vec polygon"
+
+    Cairo.translate 210 225
+
+    for_ walls $ \wall -> cairoScope $ do
+        setColor (mma 2)
+        setLineWidth 0.8
+        sketch (isometric wall)
+        strokePreserve
+        setColor (mma 2 `withOpacity` 0.2)
+        fill
+
+    let drawFace color face = cairoScope $ do
+            setColor color
+            setLineWidth 1.5
+            sketch (isometric face)
+            strokePreserve
+            setColor (color `withOpacity` 0.15)
+            fill
+    drawFace (mma 0) bottom
+    drawFace (mma 1) top
+
+    -- The extrusion vector, from the center of the bottom face to the center of the top face
+    cairoScope $ do
+        setColor black
+        setLineWidth 1
+        setDash [4, 4] 0
+        sketch (Arrow (Line (Vec2 0 0) (isometric vec)) def)
+        stroke
+
+    setFontSize 12
+    let legend x color legendText = cairoScope $ do
+            setColor color
+            setLineWidth 2
+            moveTo x 125
+            lineTo (x + 25) 125
+            stroke
+            setColor black
+            moveTo (x + 32) 129
+            showText legendText
+    for_ (zip3 [-210, -95, 5] [mma 0, mma 1, mma 2] ["bottom face", "top face", "side walls"]) $
+        \(x, color, legendText) -> legend x color legendText
+    cairoScope $ do
+        setColor black
+        setLineWidth 1
+        setDash [4, 4] 0
+        moveTo 115 125
+        lineTo 140 125
+        stroke
+        moveTo 147 129
+        showText "vec"
+
+test_loftVisual :: TestTree
+test_loftVisual = testVisual "Loft between polygons" 420 360 "docs/geometry/threed/loft" $ \_ -> do
+    let floors = [ hexagonAt 45 (deg 0) 0
+                 , hexagonAt 30 (deg 30) 70
+                 , hexagonAt 45 (deg 60) 140 ]
+        centers = Vec3 0 0 <$> [0, 70, 140]
+        Solid walls = loft floors
+
+    setFontSize 14
+    setColor black
+    moveTo 10 30
+    showText "loft [p0, p1, p2]"
+
+    Cairo.translate 210 240
+
+    for_ walls $ \wall -> cairoScope $ do
+        setColor (withOpacity (mma 3) 0.9)
+        setLineWidth 0.8
+        sketch (isometric wall)
+        stroke
+
+    for_ (zip3 [mma 0, mma 1, mma 2] ["p0", "p1", "p2"] (zip floors centers)) $
+        \(color, name, (floorPolygon, center)) -> do
+            cairoScope $ do
+                setColor color
+                setLineWidth 2
+                sketch (isometric floorPolygon)
+                stroke
+            cairoScope $ do
+                setColor black
+                moveToVec (isometric center +. Vec2 55 0)
+                showText name
 
 
 

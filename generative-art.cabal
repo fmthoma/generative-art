@@ -140,6 +140,8 @@ extra-doc-files:
     docs/geometry/perpendicular_bisector.svg
     docs/geometry/perpendicular_line_through_point.svg
     docs/geometry/rotate_line.svg
+    docs/geometry/threed/extrude.svg
+    docs/geometry/threed/loft.svg
     docs/haddock/Draw/cairoScope.svg
     docs/haddock/Draw/cartesianCoordinateSystem.svg
     docs/haddock/Draw/Color/set_color.svg

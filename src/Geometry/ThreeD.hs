@@ -4,6 +4,8 @@
 -- 'Transform'\/'Transformation'.
 module Geometry.ThreeD
     ( Solid(..)
+    , extrude
+    , loft
     , Mat3(..)
     , det3
     , mulMV3
@@ -29,6 +31,7 @@ module Geometry.ThreeD
 
 import           Control.DeepSeq
 import           Data.Bifunctor      (bimap)
+import           Data.List           (zipWith4)
 import qualified Data.Map            as M
 import qualified Data.Set            as S
 import           Data.Vector         (Vector)
@@ -36,15 +39,6 @@ import           Data.Vector         (Vector)
 import           Geometry.Core
 
 
-
--- | A solid, i.e. a collection of polygons in 3D space.
-newtype Solid = Solid [Polygon3]
-
---extrude :: Vec3 -> Double -> Polygon3 -> Solid
---extrude n d pol =
-    --let poly' = transform
-
-instance NFData Solid where rnf (Solid ps) = rnf ps
 
 -- | \(3\times3\) matrix.
 data Mat3 = Mat3 !Double !Double !Double !Double !Double !Double !Double !Double !Double
@@ -444,3 +438,50 @@ shear3 sxy sxz syx syz szx szy = Transformation3 m zero
     m = Mat3 1 sxy sxz
              syx 1 syz
              szx szy 1
+
+
+
+-- | A solid, i.e. a collection of polygons in 3D space.
+newtype Solid = Solid [Polygon3]
+
+instance NFData Solid where rnf (Solid ps) = rnf ps
+
+-- | Extrude a polygon along a vector. The resulting solid is bounded by the
+-- polygon itself, a copy of it translated by the vector, and a side wall
+-- spanning each edge of the polygon and its translated counterpart.
+--
+-- >>> let Solid faces = extrude (Vec3 0 0 1) (Polygon3 [Vec3 0 0 0, Vec3 1 0 0, Vec3 0 1 0])
+-- >>> length faces
+-- 5
+extrude :: Vec3 -> Polygon3 -> Solid
+extrude vec pol = Solid (pol : top : connectPolygons pol top)
+  where
+    top = transform3 (translate3 vec) pol
+
+-- | Loft between polygons: consecutive polygons are connected with side
+-- walls, one wall per pair of corresponding edges. Only the walls become
+-- part of the solid; in particular, the first and last polygon are not
+-- closed off.
+--
+-- All input polygons are expected to have the same number of vertices,
+-- and to be aligned so that edges are drawn from the n-th vertex of one
+-- polygon to the n-th vertex of the next.
+--
+-- >>> :{
+-- let Solid faces = loft [ Polygon3 [Vec3 0 0 0, Vec3 1 0 0, Vec3 0 1 0]
+--                       , Polygon3 [Vec3 0 0 1, Vec3 1 0 1, Vec3 0 1 1] ]
+-- :}
+--
+-- >>> length faces
+-- 3
+loft :: [Polygon3] -> Solid
+loft polys = Solid (concat (uncurry connectPolygons <$> zip polys (drop 1 polys)))
+
+-- | Side walls connecting two polygons: for each edge of the first polygon,
+-- a wall spanning it and the corresponding edge of the second polygon.
+connectPolygons :: Polygon3 -> Polygon3 -> [Polygon3]
+connectPolygons (Polygon3 ps) (Polygon3 qs) =
+    zipWith4 wall ps (successors ps) (successors qs) qs
+  where
+    wall p p' q' q = Polygon3 [p, p', q', q]
+    successors xs = drop 1 xs ++ take 1 xs
