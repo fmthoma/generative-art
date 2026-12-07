@@ -1,6 +1,7 @@
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE FunctionalDependencies #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
+{-# LANGUAGE InstanceSigs #-}
 module Geometry.Core (
     -- * Primitives
     -- ** 2D Vectors
@@ -2326,7 +2327,23 @@ data Triangle3 = Triangle3
     } deriving (Eq, Ord, Show)
 
 instance NFData Triangle3 where
+    rnf :: Triangle3 -> ()
     rnf (Triangle3 n (a, b, c)) = rnf n `seq` rnf a `seq` rnf b `seq` rnf c
+
+-- | 3D Polygon, defined by its corners.
+--
+-- Note: 3D polygons are not necessarily planar.
+newtype Polygon3 = Polygon3 [Vec3]
+
+instance NFData Polygon3 where rnf (Polygon3 xs) = rnf xs
+
+instance Eq Polygon3 where
+    p1 == p2
+      = let Polygon3 ps = p1
+            lenPs = length ps
+            Polygon3 qs = p2
+            lenQs = length qs
+        in lenPs == lenQs && elem ps (take lenPs (iterate rotate1 qs))
 
 class Projection a b | a -> b where
     projection :: Vec3 -> a -> b
@@ -2351,6 +2368,12 @@ instance Projection Triangle3 Polygon where
         in Polygon [projection n v1, projection n v2, projection n v3]
 
 instance Projection [Triangle3] [Polygon] where
+    projection n = fmap (projection n)
+
+instance Projection Polygon3 Polygon where
+    projection n (Polygon3 poly) = Polygon (projection n <$> poly)
+
+instance Projection [Polygon3] [Polygon] where
     projection n = fmap (projection n)
 
 -- | Sort by depth along the viewing direction, closest first. A triangle is
