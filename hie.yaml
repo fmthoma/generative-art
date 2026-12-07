@@ -107,6 +107,11 @@ cradle:
         cradle:
           stack:
             stackYaml: ./showcases/circuits/stack.yaml
+    - path: ./showcases/coral_sponge
+      config:
+        cradle:
+          stack:
+            stackYaml: ./showcases/coral_sponge/stack.yaml
     - path: ./showcases/haskell_logo_billard
       config:
         cradle:

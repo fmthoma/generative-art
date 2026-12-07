@@ -1,0 +1,28 @@
+name:       coral-sponge
+version:    0.1.0.0
+github:     quchen/generative-art
+license:    BSD3
+author:
+    - Franz Thoma
+copyright:
+    - 2026 Franz Thoma
+
+default-extensions:
+    - LambdaCase
+    - RecordWildCards
+
+dependencies:
+    - generative-art
+    - base
+    - cairo
+    - containers
+    - deepseq
+    - mwc-random
+    - parallel
+    - vector
+
+executables:
+    coral-sponge:
+        main: Main.hs
+        source-dirs: .
+        ghc-options: [-threaded, -rtsopts, -with-rtsopts=-N, -Wall, -Wno-type-defaults, -O]
