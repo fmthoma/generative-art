@@ -16,6 +16,7 @@ import qualified Test.Geometry.Core
 import qualified Test.Geometry.LookupTable.Lookup2
 import qualified Test.Geometry.Processes.Penrose
 import qualified Test.Geometry.SvgParser
+import qualified Test.Geometry.ThreeD
 import qualified Test.Physics
 import qualified Test.Uncategorized.Bezier
 import qualified Test.Uncategorized.ConvexHull
@@ -55,6 +56,7 @@ tests = testGroup "Test suite"
     , Test.Geometry.LookupTable.Lookup2.tests
     , Test.Geometry.Processes.Penrose.tests
     , Test.Geometry.SvgParser.tests
+    , Test.Geometry.ThreeD.tests
     , Test.Physics.tests
     , Test.Uncategorized.Bezier.tests
     , Test.Uncategorized.ConvexHull.tests

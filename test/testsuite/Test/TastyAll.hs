@@ -38,6 +38,7 @@ import Draw
 import Draw.NormalizeSvg
 import Geometry
 import Geometry.SvgParser
+import Geometry.ThreeD
 
 import           Test.Arbitrary
 import           Test.Tasty
@@ -167,6 +168,10 @@ instance EqApprox Vec2 where
     approxEqual (Tolerance tol) v1 v2
       = norm (v2 -. v1) <= tol
 
+instance EqApprox Vec3 where
+    approxEqual (Tolerance tol) v1 v2
+      = norm (v2 -. v1) <= tol
+
 instance EqApprox Line where
     approxEqual tol (Line a b) (Line c d) = approxEqual tol (a,b) (c,d)
 
@@ -202,8 +207,20 @@ instance EqApprox Transformation where
             , (b1, b2)
             , (c1, c2)
             , (d1, d2)
-            , (e1, e2)
-            , (f1, f2) ]
+             , (e1, e2)
+             , (f1, f2) ]
+
+instance EqApprox Mat3 where
+    approxEqual tol
+        (Mat3 a1 a2 a3 a4 a5 a6 a7 a8 a9)
+        (Mat3 b1 b2 b3 b4 b5 b6 b7 b8 b9)
+      = approxEqual tol
+            [a1, a2, a3, a4, a5, a6, a7, a8, a9]
+            [b1, b2, b3, b4, b5, b6, b7, b8, b9]
+
+instance EqApprox Transformation3 where
+    approxEqual tol (Transformation3 m1 v1) (Transformation3 m2 v2)
+      = approxEqual tol (m1, v1) (m2, v2)
 
 instance EqApprox SvgElement where
     approxEqual tol (SvgLine a) (SvgLine b) = approxEqual tol a b

@@ -11,6 +11,7 @@ import Data.Coerce
 
 import Geometry
 import Geometry.Coordinates.Hexagonal as Hex
+import Geometry.ThreeD
 
 import Test.Tasty.QuickCheck
 
@@ -53,6 +54,28 @@ instance Arbitrary Transformation where
         NonSingular m <- arbitrary
         b <- arbitrary
         pure (Transformation m b)
+    shrink trafo
+        | trafo /= mempty = [mempty]
+        | otherwise = []
+
+instance Arbitrary Vec3 where
+    arbitrary = Vec3 <$> arbitrary <*> arbitrary <*> arbitrary
+    shrink (Vec3 x y z) = [ Vec3 x' y' z' | (x', y', z') <- shrink (x, y, z) ]
+
+instance Arbitrary Mat3 where
+    arbitrary = Mat3 <$> arbitrary <*> arbitrary <*> arbitrary <*> arbitrary <*> arbitrary <*> arbitrary <*> arbitrary <*> arbitrary <*> arbitrary
+
+newtype NonSingularMat3 = NonSingularMat3 Mat3
+
+instance Arbitrary NonSingularMat3 where
+    arbitrary = suchThatMap arbitrary (\m -> if det3 m == 0 then Nothing else Just (NonSingularMat3 m))
+
+-- | Non-singular 3D transformation
+instance Arbitrary Transformation3 where
+    arbitrary = do
+        NonSingularMat3 m <- arbitrary
+        b <- arbitrary
+        pure (Transformation3 m b)
     shrink trafo
         | trafo /= mempty = [mempty]
         | otherwise = []

@@ -307,6 +307,7 @@ library
       Geometry.Processes.PoissonDiscForest
       Geometry.Shapes
       Geometry.SvgParser
+      Geometry.ThreeD
       Geometry.Trajectory
       Numerics.ConvergentRecursion
       Numerics.DifferentialEquation
@@ -449,6 +450,7 @@ test-suite testsuite
       Test.Geometry.LookupTable.Lookup2
       Test.Geometry.Processes.Penrose
       Test.Geometry.SvgParser
+      Test.Geometry.ThreeD
       Test.Physics
       Test.TastyAll
       Test.Uncategorized.Bezier

@@ -128,6 +128,7 @@ module Geometry.Core (
     , Vec3(..)
     , crossProduct3
     , Triangle3(..)
+    , Polygon3(..)
     , Projection(..)
     , depthSorted
 ) where
