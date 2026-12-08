@@ -37,9 +37,8 @@ main = do
 
     let voronoi = clipCellsToBox bb $ voronoiCells $ delaunayTriangulation points
 
-    let cells = chaikin 0.25 . chaikin 0.1 . shrinkPolygon 0.5 <$> voronoi
-
-    let blocks = cellBlock <$> V.toList cells
+    let cells = bottomLevel <$> voronoi
+        blocks = cellBlock <$> V.toList voronoi
         viewDirection = Vec3 1 1 1
         sortedFaces = sortOn (\face -> polygon3Centroid face `dotProduct` viewDirection) (concatMap solidFaces blocks)
         drawnFaces = [ (zOf (polygon3Centroid face), projection viewDirection face) | face <- sortedFaces ]
@@ -69,7 +68,7 @@ main = do
             C.stroke
 
     for_ (zip [0 :: Int ..] blocks) $ \(i, block) -> do
-        writeSolidSTL (printf "out/coral_sponge_%03d.obj" i) block
+        writeSolidSTL (printf "out/coral_sponge_%03d.stl" i) block
         writeSolidOBJ (printf "out/coral_sponge_%03d.obj" i) block
 
 -- | Height of the terrain above the drawing plane.
@@ -88,18 +87,36 @@ heightGradient (Vec2 x y) = Vec2
     epsilon = 0.5
     slope p q = (heightField p - heightField q) / (2 * epsilon)
 
--- | A cell becomes a block: the smoothed cell polygon at the bottom, the
--- vertically projected cell on the tangential plane of the height field at the
--- cell center at the top, and lofted walls in between.
+-- | A cell becomes a block: the cell polygon is shrunk and smoothed
+-- separately for each level (see 'bottomLevel', 'middleLevel', 'topLevel'),
+-- and the levels are stacked and connected with lofted walls. The bottom level
+-- lies on the drawing plane, the top level on the tangential plane of the
+-- height field at the cell center, and the middle level halfway between bottom
+-- and top. All levels need to have the same number of corners, so the same
+-- number of Chaikin smoothing steps.
 cellBlock :: Polygon -> Solid
-cellBlock cell@(Polygon corners) =
+cellBlock cell =
     let Vec2 centerX centerY = polygonCentroid cell
         Vec2 gradientX gradientY = heightGradient (Vec2 centerX centerY)
         planeHeight x y = heightField (Vec2 centerX centerY) + gradientX * (x - centerX) + gradientY * (y - centerY)
-        bottomCorners = [ Vec3 x y 0 | Vec2 x y <- corners ]
-        topCorners = [ Vec3 x y (planeHeight x y) | Vec2 x y <- corners ]
-        Solid walls = loft [Polygon3 bottomCorners, Polygon3 topCorners]
-    in  Solid (Polygon3 (reverse bottomCorners) : Polygon3 topCorners : walls)
+        levelAt heightScale level = Polygon3
+            [ Vec3 x y (heightScale * planeHeight x y)
+            | Vec2 x y <- polygonCorners (level cell)
+            ]
+        bottom = levelAt 0 bottomLevel
+        middle = levelAt 0.5 middleLevel
+        top = levelAt 1 topLevel
+        Solid walls = loft [bottom, middle, top]
+        Polygon3 bottomCorners = bottom
+    in  Solid (Polygon3 (reverse bottomCorners) : top : walls)
+
+bottomLevel, middleLevel, topLevel :: Polygon -> Polygon
+bottomLevel = chaikin 0.25 . chaikin 0.1 . shrinkPolygon 0.5
+middleLevel cell = chaikin 0.33 . chaikin 0.33 $ transform (scaleAround (polygonCentroid cell) 0.33) cell
+topLevel = chaikin 0.25 . chaikin 0.2 . shrinkPolygon 0.2
+
+polygonCorners :: Polygon -> [Vec2]
+polygonCorners (Polygon ps) = ps
 
 solidFaces :: Solid -> [Polygon3]
 solidFaces (Solid faces) = faces
