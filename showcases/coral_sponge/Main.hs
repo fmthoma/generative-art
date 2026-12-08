@@ -99,9 +99,9 @@ cellBlock cell =
     in  Solid (Polygon3 (reverse bottomCorners) : top : walls)
 
 bottomLevel, middleLevel, topLevel :: Polygon -> Polygon
-bottomLevel = chaikin 0.25 . chaikin 0.1 . shrinkPolygon 0.5
+bottomLevel cell = chaikin 0.25 . chaikin 0.1 $ transform (scaleAround (polygonCentroid cell) 0.95) cell
 middleLevel cell = chaikin 0.33 . chaikin 0.33 $ transform (scaleAround (polygonCentroid cell) 0.33) cell
-topLevel = chaikin 0.25 . chaikin 0.2 . shrinkPolygon 0.2
+topLevel cell = chaikin 0.25 . chaikin 0.2 $ transform (scaleAround (polygonCentroid cell) 0.9) cell
 
 polygonCorners :: Polygon -> [Vec2]
 polygonCorners (Polygon ps) = ps
