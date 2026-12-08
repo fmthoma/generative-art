@@ -92,6 +92,13 @@ perlinShift strength p = strength *. Vec2 (perlin2 shiftParamsX p) (perlin2 shif
     shiftParamsX = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 100 }
     shiftParamsY = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 101 }
 
+-- | The logistic function, cf. <https://en.wikipedia.org/wiki/Logistic_function>:
+-- @k@ is the growth rate (negative for a decreasing curve), and @x0@ the value of the midpoint.
+--
+-- > f(x) = 1 / (1 + exp (-k * (x - x0)))
+logistic :: Double -> Double -> Double -> Double
+logistic k x0 x = 1 / (1 + exp (-k * (x - x0)))
+
 -- | A cell becomes a block: the cell polygon is shrunk and smoothed separately
 -- for each level (see 'bottomLevel', 'middleLevel', 'topLevel'), and the
 -- levels are stacked and connected with lofted walls. The bottom level lies on
@@ -116,8 +123,30 @@ cellBlock cell =
 
 bottomLevel, middleLevel, topLevel :: Polygon -> Polygon
 bottomLevel cell = chaikin 0.25 . chaikin 0.1 $ transform (scaleAround (polygonCentroid cell) 0.95) cell
-middleLevel cell = chaikin 0.33 . chaikin 0.33 $ transform (scaleAround (polygonCentroid cell) 0.33) cell
+middleLevel cell = chaikin 0.33 . chaikin 0.33 $ transform (scaleAround (polygonCentroid cell) (middleShrinkFactor cell)) cell
 topLevel cell = chaikin 0.25 . chaikin 0.2 $ transform (scaleAround (polygonCentroid cell) 0.9) cell
+
+-- | Adaptive shrinking factor of the middle level. With @a = sqrt (polygon
+-- area)@ the size of the polygon, and @h@ the height of the lowest shifted
+-- point, the shrinking factor is a 'logistic' curve in @h\/a@, with carrying
+-- capacity 3\/4, growth rate -2, and midpoint 1:
+--
+-- > s = 1/4 + 3/4 * f (h/a)
+--
+-- i.e. it approaches 1 for flat blocks, and asymptotically approaches 1\/4
+-- for large @h@. It stays below the upper bound @min 1 (a\/h)@ as long as that
+-- bound is above the 1\/4 floor (up to @h ≈ 4a@); for taller blocks, the 1\/4
+-- asymptote takes over.
+--
+-- The height @h@ is estimated by applying the middle level\'s shift field to
+-- the corners of the unshrunk polygon: the shrunk polygon\'s corners would
+-- introduce a circular dependency, since the shrinking factor depends on @h@.
+middleShrinkFactor :: Polygon -> Double
+middleShrinkFactor cell = minScale + (1 - minScale) * logistic (-10) 0.5 (h / a)
+  where
+    minScale = 0.2
+    a = sqrt (polygonArea cell)
+    h = max 0 . minimum $ [0.5 * heightField (p +. middleShift p) | p <- polygonCorners cell]
 
 polygonCorners :: Polygon -> [Vec2]
 polygonCorners (Polygon ps) = ps
