@@ -5,6 +5,17 @@
 
 packages:
 - completed:
+    commit: 8d668bed84411c244ce5a4305c87dbfcd07586f8
+    git: https://github.com/fmthoma/generative-art
+    name: generative-art
+    pantry-tree:
+      sha256: f5fefe6a2bb4192816d6f9120f86f0ffd54c7b2158e1123e011f94170e85f651
+      size: 22279
+    version: 0.1.0.0
+  original:
+    commit: 8d668bed84411c244ce5a4305c87dbfcd07586f8
+    git: https://github.com/fmthoma/generative-art
+- completed:
     hackage: Noise-1.0.6@sha256:7eb0d021e334ca2341a9cb51eac7d6f2c76b4e4e1a27264509b38264dc202b32,1994
     pantry-tree:
       sha256: 27a9154935b4d30a22830477c60c5108fd713a184d456272c2fccbf361d2395f
