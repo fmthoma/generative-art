@@ -78,29 +78,17 @@ heightField p = 8 + 16 * perlin2 perlinParams p
 perlinParams :: PerlinParameters
 perlinParams = def { _perlinFrequency = 1 / 80, _perlinOctaves = 5, _perlinSeed = 42 }
 
--- | Gradient of the height field, by central differences.
-heightGradient :: Vec2 -> Vec2
-heightGradient (Vec2 x y) = Vec2
-    (slope (Vec2 (x + epsilon) y) (Vec2 (x - epsilon) y))
-    (slope (Vec2 x (y + epsilon)) (Vec2 x (y - epsilon)))
-  where
-    epsilon = 0.5
-    slope p q = (heightField p - heightField q) / (2 * epsilon)
-
--- | A cell becomes a block: the cell polygon is shrunk and smoothed
--- separately for each level (see 'bottomLevel', 'middleLevel', 'topLevel'),
--- and the levels are stacked and connected with lofted walls. The bottom level
--- lies on the drawing plane, the top level on the tangential plane of the
--- height field at the cell center, and the middle level halfway between bottom
--- and top. All levels need to have the same number of corners, so the same
--- number of Chaikin smoothing steps.
+-- | A cell becomes a block: the cell polygon is shrunk and smoothed separately
+-- for each level (see 'bottomLevel', 'middleLevel', 'topLevel'), and the
+-- levels are stacked and connected with lofted walls. The bottom level lies on
+-- the drawing plane, the top level on the height field (each vertex projected
+-- individually), and the middle level halfway between bottom and top. All
+-- levels need to have the same number of corners, so the same number of
+-- Chaikin smoothing steps.
 cellBlock :: Polygon -> Solid
 cellBlock cell =
-    let Vec2 centerX centerY = polygonCentroid cell
-        Vec2 gradientX gradientY = heightGradient (Vec2 centerX centerY)
-        planeHeight x y = heightField (Vec2 centerX centerY) + gradientX * (x - centerX) + gradientY * (y - centerY)
-        levelAt heightScale level = Polygon3
-            [ Vec3 x y (heightScale * planeHeight x y)
+    let levelAt heightScale level = Polygon3
+            [ Vec3 x y (heightScale * heightField (Vec2 x y))
             | Vec2 x y <- polygonCorners (level cell)
             ]
         bottom = levelAt 0 bottomLevel
