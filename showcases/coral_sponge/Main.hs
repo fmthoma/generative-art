@@ -68,8 +68,9 @@ main = do
             C.setLineWidth 0.2
             C.stroke
 
-    for_ (zip [0 :: Int ..] blocks) $ \(i, block) ->
-        writeSolidSTL (printf "out/coral_sponge_%03d.stl" i) block
+    for_ (zip [0 :: Int ..] blocks) $ \(i, block) -> do
+        writeSolidSTL (printf "out/coral_sponge_%03d.obj" i) block
+        writeSolidOBJ (printf "out/coral_sponge_%03d.obj" i) block
 
 -- | Height of the terrain above the drawing plane.
 heightField :: Vec2 -> Double

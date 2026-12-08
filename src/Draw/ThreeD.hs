@@ -1,19 +1,21 @@
--- | STL export of 3D geometry.
+-- | Export of 3D geometry to mesh files.
 --
 -- This module complements "Draw": instead of rendering drawings as PNG or SVG,
 -- it serialises 3D meshes ('Solid's, marching cubes surfaces, or dual
--- contouring quads) as ASCII STL files, e.g. for 3D printing or mesh
--- processing tools.
+-- contouring quads) as ASCII STL files (triangles only), or as Wavefront OBJ
+-- files (n-gon faces, in the format\'s conventional Y-up orientation), e.g.
+-- for 3D printing, or mesh processing tools such as Blender.
 module Draw.ThreeD (
       writeSTL
-    , writeQuadSTL
     , writeSolidSTL
+    , writeOBJ
+    , writeSolidOBJ
     ) where
 
 import Data.Foldable (for_)
+import Data.List (mapAccumL)
 import System.IO
 
-import Geometry.Algorithms.Contour (Quad3, quadToTriangle3)
 import Geometry.Algorithms.Triangulate (triangulate3)
 import Geometry.Core
 import Geometry.ThreeD (Solid (..))
@@ -46,17 +48,6 @@ writeSTL filePath components = do
     hPutStrLn h "endsolid model"
     hClose h
 
--- | Serialise a list of connected components (as produced by
--- 'Geometry.Algorithms.Contour.dualContour') to an ASCII STL file. Each
--- 'Geometry.Algorithms.Contour.Quad3' is emitted as two triangles. The file is
--- structured as a top-level @solid model@ containing one nested
--- @solid component_N@ per component, matching 'writeSTL'.
-writeQuadSTL
-    :: FilePath
-    -> [[Quad3]] -- ^ List of quads grouped by connected components
-    -> IO ()
-writeQuadSTL filePath = writeSTL filePath . map (concatMap quadToTriangle3)
-
 -- | Serialise a 'Solid' to an ASCII STL file. Each face of the solid is
 -- triangulated with 'Geometry.Algorithms.Triangulate.triangulate3'; the solid
 -- is written as a single connected component.
@@ -74,3 +65,61 @@ writeSolidSTL
     -> Solid -- ^ Solid to export
     -> IO ()
 writeSolidSTL filePath (Solid faces) = writeSTL filePath [concatMap triangulate3 faces]
+
+-- | Serialise a list of polygons as a Wavefront OBJ file. Unlike 'writeSTL',
+-- polygons are exported as n-gon faces (@f v1 v2 … vN@), preserving them
+-- instead of triangulating; mesh editors such as Blender import them as-is.
+--
+-- OBJ files carry no up-axis metadata, and the de-facto convention of the
+-- format is Y-up (Blender\'s importer, for one, treats OBJ as Y-up by
+-- default). Since this library uses Z-up, 'writeOBJ' converts coordinates
+-- accordingly (via 'zUpToYUp'), so with Blender\'s default import settings
+-- the mesh appears exactly as in the library\'s coordinate system – matching
+-- what 'writeSTL' produces for the same geometry.
+--
+-- Normals are not written since importers recompute them.
+--
+-- >>> :{
+-- do
+--   writeOBJ "/tmp/writeOBJ.obj" [Polygon3 [Vec3 0 0 0, Vec3 1 0 0, Vec3 0 1 0]]
+--   contents <- readFile "/tmp/writeOBJ.obj"
+--   mapM_ print (lines contents)
+-- :}
+-- "v 0.0 0.0 0.0"
+-- "v 1.0 0.0 0.0"
+-- "v 0.0 0.0 -1.0"
+-- "f 1 2 3"
+writeOBJ
+    :: FilePath
+    -> [Polygon3] -- ^ Polygons to export
+    -> IO ()
+writeOBJ filePath polygons = do
+    h <- openFile filePath WriteMode
+    for_ [ zUpToYUp v | Polygon3 corners <- polygons, v <- corners ] $ \(Vec3 x y z) ->
+        hPutStrLn h $ "v " ++ show x ++ " " ++ show y ++ " " ++ show z
+    let (_, faceIndices) = mapAccumL (\start (Polygon3 corners) -> (start + length corners, [start .. start + length corners - 1])) (1 :: Int) polygons
+    for_ faceIndices $ \indices ->
+        hPutStrLn h $ "f " ++ unwords (show <$> indices)
+    hClose h
+
+-- | Map from the library\'s Z-up orientation to the Y-up orientation that is
+-- the de-facto convention of the OBJ format.
+zUpToYUp :: Vec3 -> Vec3
+zUpToYUp (Vec3 x y z) = Vec3 x z (0 - y)
+
+-- | Serialise a 'Solid' as a Wavefront OBJ file with one n-gon face per
+-- polygon of the solid; see 'writeOBJ'.
+--
+-- >>> import Geometry.ThreeD (extrude)
+-- >>> :{
+-- do
+--   writeSolidOBJ "/tmp/writeSolidOBJ.obj" (extrude (Vec3 0 0 1) (Polygon3 [Vec3 0 0 0, Vec3 1 0 0, Vec3 0 1 0]))
+--   contents <- readFile "/tmp/writeSolidOBJ.obj"
+--   print (length (lines contents))
+-- :}
+-- 23
+writeSolidOBJ
+    :: FilePath
+    -> Solid -- ^ Solid to export
+    -> IO ()
+writeSolidOBJ filePath (Solid faces) = writeOBJ filePath faces
