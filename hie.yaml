@@ -153,6 +153,11 @@ cradle:
         cradle:
           stack:
             stackYaml: ./showcases/vector_fields/stack.yaml
+    - path: ./showcases/vogel_sampling
+      config:
+        cradle:
+          stack:
+            stackYaml: ./showcases/vogel_sampling/stack.yaml
     - path: ./showcases/voronoi_3d
       config:
         cradle:
