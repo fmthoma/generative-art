@@ -78,22 +78,41 @@ heightField p = 8 + 16 * perlin2 perlinParams p
 perlinParams :: PerlinParameters
 perlinParams = def { _perlinFrequency = 1 / 80, _perlinOctaves = 5, _perlinSeed = 42 }
 
+-- | Perlin noise fields that shift the top and middle level in xy direction,
+-- respectively.
+topShift, middleShift :: Vec2 -> Vec2
+topShift = perlinShift 3 topShiftParams
+middleShift = perlinShift 3 middleShiftParams
+
+-- | Shift in xy direction given by two perlin noise fields, one for each
+-- direction. Both use the same parameters, but different seeds.
+perlinShift :: Double -> PerlinParameters -> Vec2 -> Vec2
+perlinShift strength params p = strength *. Vec2 (perlin2 params p) (perlin2 params' p)
+  where
+    params' = params { _perlinSeed = _perlinSeed params + 1 }
+
+topShiftParams, middleShiftParams :: PerlinParameters
+topShiftParams = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 100 }
+middleShiftParams = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 200 }
+
 -- | A cell becomes a block: the cell polygon is shrunk and smoothed separately
 -- for each level (see 'bottomLevel', 'middleLevel', 'topLevel'), and the
 -- levels are stacked and connected with lofted walls. The bottom level lies on
 -- the drawing plane, the top level on the height field (each vertex projected
--- individually), and the middle level halfway between bottom and top. All
--- levels need to have the same number of corners, so the same number of
--- Chaikin smoothing steps.
+-- individually), and the middle level halfway between bottom and top. The top
+-- and middle levels are shifted in xy direction by their perlin noise fields
+-- (see 'topShift', 'middleShift'), each polygon point individually, before
+-- the points are translated in z direction. All levels need to have the same
+-- number of corners, so the same number of Chaikin smoothing steps.
 cellBlock :: Polygon -> Solid
 cellBlock cell =
-    let levelAt heightScale level = Polygon3
+    let levelAt heightScale shift level = Polygon3
             [ Vec3 x y (heightScale * heightField (Vec2 x y))
-            | Vec2 x y <- polygonCorners (level cell)
+            | Vec2 x y <- map (\p -> p +. shift p) (polygonCorners (level cell))
             ]
-        bottom = levelAt 0 bottomLevel
-        middle = levelAt 0.5 middleLevel
-        top = levelAt 1 topLevel
+        bottom = levelAt 0 (const zero) bottomLevel
+        middle = levelAt 0.5 middleShift middleLevel
+        top = levelAt 1 topShift topLevel
         Solid walls = loft [bottom, middle, top]
         Polygon3 bottomCorners = bottom
     in  Solid (Polygon3 (reverse bottomCorners) : top : walls)
