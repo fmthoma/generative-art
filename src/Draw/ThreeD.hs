@@ -13,7 +13,8 @@ module Draw.ThreeD (
     ) where
 
 import Data.Foldable (for_)
-import Data.List (mapAccumL)
+import Data.List (mapAccumL, sortOn)
+import qualified Data.Map.Strict as Map
 import System.IO
 
 import Geometry.Algorithms.Triangulate (triangulate3)
@@ -70,6 +71,12 @@ writeSolidSTL filePath (Solid faces) = writeSTL filePath [concatMap triangulate3
 -- polygons are exported as n-gon faces (@f v1 v2 … vN@), preserving them
 -- instead of triangulating; mesh editors such as Blender import them as-is.
 --
+-- Vertices are stitched together: positions shared between polygons are
+-- written only once, and every face references the shared vertex, so the
+-- result is a properly closed mesh rather than a bag of unrelated polygons.
+-- Positions are compared exactly, which is fine because shared corners (e.g.
+-- the cap and wall polygons of an extruded 'Solid') are computed identically.
+--
 -- OBJ files carry no up-axis metadata, and the de-facto convention of the
 -- format is Y-up (Blender\'s importer, for one, treats OBJ as Y-up by
 -- default). Since this library uses Z-up, 'writeOBJ' converts coordinates
@@ -95,9 +102,15 @@ writeOBJ
     -> IO ()
 writeOBJ filePath polygons = do
     h <- openFile filePath WriteMode
-    for_ [ zUpToYUp v | Polygon3 corners <- polygons, v <- corners ] $ \(Vec3 x y z) ->
+    let
+        assignVertex (vertexMap, nextIndex) v = case Map.lookup v vertexMap of
+            Just i -> ((vertexMap, nextIndex), i)
+            Nothing -> ((Map.insert v nextIndex vertexMap, nextIndex + 1), nextIndex)
+        ((indexMap, _), faceIndices) =
+            mapAccumL (\state (Polygon3 corners) -> mapAccumL assignVertex state corners) (Map.empty, 1 :: Int) polygons
+        vertices = (zUpToYUp . fst) <$> sortOn snd (Map.toList indexMap)
+    for_ vertices $ \(Vec3 x y z) ->
         hPutStrLn h $ "v " ++ show x ++ " " ++ show y ++ " " ++ show z
-    let (_, faceIndices) = mapAccumL (\start (Polygon3 corners) -> (start + length corners, [start .. start + length corners - 1])) (1 :: Int) polygons
     for_ faceIndices $ \indices ->
         hPutStrLn h $ "f " ++ unwords (show <$> indices)
     hClose h
@@ -117,7 +130,7 @@ zUpToYUp (Vec3 x y z) = Vec3 x z (0 - y)
 --   contents <- readFile "/tmp/writeSolidOBJ.obj"
 --   print (length (lines contents))
 -- :}
--- 23
+-- 11
 writeSolidOBJ
     :: FilePath
     -> Solid -- ^ Solid to export

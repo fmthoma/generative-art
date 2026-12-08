@@ -289,6 +289,24 @@ test_objExport = testGroup "OBJ export"
         writeOBJ "/tmp/generative-art-writeOBJ.obj" [Polygon3 [Vec3 1 2 3, Vec3 4 5 6]]
         contents <- readFile "/tmp/generative-art-writeOBJ.obj"
         assertEqual "" (Expected ["v 1.0 3.0 -2.0", "v 4.0 6.0 -5.0", "f 1 2"]) (Actual (lines contents))
+    , testCase "writeOBJ stitches shared vertices" $ do
+        writeOBJ
+            "/tmp/generative-art-writeOBJ-stitched.obj"
+            [ Polygon3 [Vec3 0 0 0, Vec3 1 0 0, Vec3 0 1 0]
+            , Polygon3 [Vec3 1 0 0, Vec3 1 1 0, Vec3 0 1 0]
+            ]
+        contents <- readFile "/tmp/generative-art-writeOBJ-stitched.obj"
+        assertEqual
+            ""
+            (Expected
+                [ "v 0.0 0.0 0.0"
+                , "v 1.0 0.0 0.0"
+                , "v 0.0 0.0 -1.0"
+                , "v 1.0 0.0 -1.0"
+                , "f 1 2 3"
+                , "f 2 4 3"
+                ])
+            (Actual (lines contents))
     , test_writeSolidOBJ
     ]
 
@@ -304,10 +322,10 @@ test_writeSolidOBJ = testCase "writeSolidOBJ serialises an extruded hexagon as n
         faceLines = filter ("f " `isPrefixOf`) fileLines
         faceCornerCounts = sort (length . tail . words <$> faceLines)
         allVertexIndices = concatMap (map read . tail . words) faceLines :: [Int]
-    assertEqual "" (Expected 36) (Actual (length vertexLines))
+    assertEqual "" (Expected 12) (Actual (length vertexLines))
     assertEqual "" (Expected 8) (Actual (length faceLines))
     assertEqual "" (Expected [4, 4, 4, 4, 4, 4, 6, 6]) (Actual faceCornerCounts)
-    assertEqual "" (Expected [1 .. 36]) (Actual allVertexIndices)
+    assertEqual "" (Expected (concatMap (replicate 3) [1 .. 12])) (Actual (sort allVertexIndices))
 
 -- | Area of a triangle in 3D space.
 triangleArea :: Triangle3 -> Double
