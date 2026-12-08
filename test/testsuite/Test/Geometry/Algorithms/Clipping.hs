@@ -4,6 +4,7 @@ module Test.Geometry.Algorithms.Clipping (tests) where
 
 import Control.Monad
 import Data.Foldable
+import Control.Exception (evaluate)
 import Graphics.Rendering.Cairo as Cairo hiding (x, y)
 
 import Draw
@@ -53,6 +54,19 @@ tests = testGroup "Clipping"
             , polygonDifferenceStressTest
             , differenceOfFullySubsumedSquaresTest
             ]
+        , testGroup "Corner cases (vertex-on-edge / shared-edge)"
+            [ sharedCornerUnionTest
+            , sharedCornerIntersectionTest
+            , sharedCornerDifferenceTest
+            , vertexOnEdgeUnionTest
+            , vertexOnEdgeIntersectionTest
+            , vertexOnEdgeDifferenceTest
+            , sharedEdgeUnionTest
+            , sharedEdgeIntersectionTest
+            , sharedEdgeDifferenceTest
+            ]
+        , testGroup "Regression cases (FP-divergent shared vertex / edge)"
+            [ failure1, failure2, failure3, failure4, failure5, failure6, failure7, failure8 ]
         ]
     ]
 
@@ -474,3 +488,250 @@ differenceOfFullySubsumedSquaresTest = polygonBinaryOpFullySubsumed
     differencePP
     "Second polygon is fully inside first"
     "docs/geometry/clipping/polygon-polygon-difference-fully-subsumed"
+
+
+-- | Two axis-aligned squares sharing exactly one corner. The doc examples use
+-- @boundingBoxPolygon [Vec2 10 10, Vec2 100 100]@ and
+-- @boundingBoxPolygon [Vec2 50 50, Vec2 140 140]@, which share the corner
+-- @(50,50)@. Before the fix this triggered
+-- @Multwomap: Overflow: second arg already has two targets@ because the shared
+-- coordinate ended up with two outgoing fragments in one polygon's fragment map
+-- and only one in the other's, and 'MM.union' then overflowed. With the fix,
+-- 'cutPolygon' drops the redundant boundary entry and the fragments chain up
+-- correctly.
+sharedCornerUnionTest :: TestTree
+sharedCornerUnionTest = polygonBinaryOpSimple
+    unionPP
+    "Shared corner (union)"
+    "docs/geometry/clipping/polygon-polygon-union-shared-corner"
+
+sharedCornerIntersectionTest :: TestTree
+sharedCornerIntersectionTest = polygonBinaryOpSimple
+    intersectionPP
+    "Shared corner (intersection)"
+    "docs/geometry/clipping/polygon-polygon-intersection-shared-corner"
+
+sharedCornerDifferenceTest :: TestTree
+sharedCornerDifferenceTest = polygonBinaryOpSimple
+    differencePP
+    "Shared corner (difference)"
+    "docs/geometry/clipping/polygon-polygon-difference-shared-corner"
+
+-- | A vertex of one polygon lies exactly on an edge of the other (but no shared
+-- corner). Constructed so the bottom edge of p1 (@y=50, x in [20,140]@) passes
+-- through the top vertex of p2 (@(80,50)@) without coinciding with p2's top
+-- edge. This is the canonical vertex-on-edge case that requires a 'Boundary'
+-- classification in 'pointInPolygonOrBoundary' to select the correct edge
+-- fragments.
+vertexOnEdgeUnionTest :: TestTree
+vertexOnEdgeUnionTest =
+    let p1 = boundingBoxPolygon [Vec2 20 50, Vec2 140 120]
+        p2 = Polygon [Vec2 60 10, Vec2 100 10, Vec2 80 50]
+        result = unionPP p1 p2
+    in testVisual "Vertex on edge (union)" 160 140 "docs/geometry/clipping/polygon-polygon-union-vertex-on-edge" $ \_ ->
+        polygonBinaryOpRender p1 p2 result
+
+vertexOnEdgeIntersectionTest :: TestTree
+vertexOnEdgeIntersectionTest =
+    let p1 = boundingBoxPolygon [Vec2 20 50, Vec2 140 120]
+        p2 = Polygon [Vec2 60 10, Vec2 100 10, Vec2 80 50]
+        result = intersectionPP p1 p2
+    in testVisual "Vertex on edge (intersection)" 160 140 "docs/geometry/clipping/polygon-polygon-intersection-vertex-on-edge" $ \_ ->
+        polygonBinaryOpRender p1 p2 result
+
+vertexOnEdgeDifferenceTest :: TestTree
+vertexOnEdgeDifferenceTest =
+    let p1 = boundingBoxPolygon [Vec2 20 50, Vec2 140 120]
+        p2 = Polygon [Vec2 60 10, Vec2 100 10, Vec2 80 50]
+        result = differencePP p1 p2
+    in testVisual "Vertex on edge (difference)" 160 140 "docs/geometry/clipping/polygon-polygon-difference-vertex-on-edge" $ \_ ->
+        polygonBinaryOpRender p1 p2 result
+
+-- | Two polygons sharing a full collinear edge segment. p1's right edge
+-- (@x=100, y in [10,100]@) and p2's left edge (@x=100, y in [40,100]@) overlap
+-- along the segment @(100,40)–(100,100)@. Both endpoints are shared vertices,
+-- and the entire overlap is collinear. This stresses both the vertex dedup in
+-- 'cutPolygon' and the 'Boundary' midpoint test in 'insertEdgeFragement'.
+sharedEdgeUnionTest :: TestTree
+sharedEdgeUnionTest =
+    let p1 = boundingBoxPolygon [Vec2 10 10, Vec2 100 100]
+        p2 = boundingBoxPolygon [Vec2 100 40, Vec2 200 120]
+        result = unionPP p1 p2
+    in testVisual "Shared collinear edge (union)" 220 140 "docs/geometry/clipping/polygon-polygon-union-shared-edge" $ \_ ->
+        polygonBinaryOpRender p1 p2 result
+
+sharedEdgeIntersectionTest :: TestTree
+sharedEdgeIntersectionTest =
+    let p1 = boundingBoxPolygon [Vec2 10 10, Vec2 100 100]
+        p2 = boundingBoxPolygon [Vec2 100 40, Vec2 200 120]
+        result = intersectionPP p1 p2
+    in testVisual "Shared collinear edge (intersection)" 220 140 "docs/geometry/clipping/polygon-polygon-intersection-shared-edge" $ \_ ->
+        polygonBinaryOpRender p1 p2 result
+
+sharedEdgeDifferenceTest :: TestTree
+sharedEdgeDifferenceTest =
+    let p1 = boundingBoxPolygon [Vec2 10 10, Vec2 100 100]
+        p2 = boundingBoxPolygon [Vec2 100 40, Vec2 200 120]
+        result = differencePP p1 p2
+    in testVisual "Shared collinear edge (difference)" 220 140 "docs/geometry/clipping/polygon-polygon-difference-shared-edge" $ \_ ->
+        polygonBinaryOpRender p1 p2 result
+
+failure1 :: TestTree
+failure1 =
+    let p1 = Polygon
+            [ Vec2 (-180.20942060275013) (-29.2891600118938)
+            , Vec2 (-104.35744140302432) (-102.09032181668888)
+            , Vec2 (-75.65668830760478) 0.0 ]
+        p2 = Polygon
+            [Vec2 (-180.20942060275013) (-29.2891600118938)
+            , Vec2 (-75.65668830760478) 0.0
+            , Vec2 (-180.2094206027501) 29.2891600118938 ]
+        result = differencePP p1 p2
+    in testVisual "Shared edge, FP-divergent shared vertex (difference)" 220 140 "docs/geometry/clipping/polygon-polygon-difference-failure1" $ \_ -> do
+        liftIO $ assertEqual "Expected output polygon" (Expected p1) (Actual (fst (head result)))
+        polygonBinaryOpRender p1 p2 result
+
+failure2 :: TestTree
+failure2 =
+    let p1 = Polygon
+            [ Vec2 (-180.2094206027501) 29.2891600118938
+            , Vec2 (-75.65668830760478) 0.0
+            , Vec2 (-94.46830930598787) 163.62391142310275 ]
+        p2 = Polygon
+            [ Vec2 (-180.20942060275013) (-29.2891600118938)
+            , Vec2 (-75.65668830760478) 0.0
+            , Vec2 (-180.2094206027501) 29.2891600118938 ]
+        result = differencePP p1 p2
+    in testVisual "Shared edge added by both polygons (difference)" 220 140 "docs/geometry/clipping/polygon-polygon-difference-failure2" $ \_ -> do
+        liftIO $ assertEqual "Expected output polygon" (Expected p1) (Actual (fst (head result)))
+        polygonBinaryOpRender p1 p2 result
+
+
+failure3 :: TestTree
+failure3 =
+    let p1 = Polygon
+            [ Vec2 (-180.2094206027501) 29.2891600118938
+            , Vec2 (-75.65668830760478) 0.0
+            , Vec2 (-94.46830930598787) 163.62391142310275
+            , Vec2 (-180.2094206027501) 29.2891600118938 ]
+        p2 = Polygon
+            [ Vec2 (-197.119525019955) 0.0
+            , Vec2 (-180.20942060275013) (-29.2891600118938)
+            , Vec2 (-180.2094206027501) 29.2891600118938 ]
+        result = differencePP p1 p2
+    in testVisual "Degenerate input (repeated first/last vertex) is sanitized" 220 140 "docs/geometry/clipping/polygon-polygon-difference-failure3" $ \_ ->
+        polygonBinaryOpRender p1 p2 result
+
+failure4 :: TestTree
+failure4 =
+    let p1 = Polygon
+            [ Vec2 27.917066630243085 21.213203435596384
+            , Vec2 30.251886046322475 23.96972871113259
+            , Vec2 30.63132970887029 27.599175236441674
+            , Vec2 30.78793750558226 27.339787052829866
+            , Vec2 31.163118955396147 29.698484809834987 ]
+        p2 = Polygon
+            [ Vec2 30.63132970887029 27.599175236441674
+            , Vec2 34.4869138749247 21.213203435596384
+            , Vec2 38.713868434111056 24.627980214224436 ]
+        result = differencePP p1 p2
+    in testVisual "Shared vertex with ULP-divergent cuts sorts after snapping" 220 140 "docs/geometry/clipping/polygon-polygon-difference-failure4" $ \_ ->
+        polygonBinaryOpRender p1 p2 result
+
+failure5 :: TestTree
+failure5 =
+    let p1 = Polygon
+            [ Vec2 1.3251748478756156 172.00089765020437
+            , Vec2 2.5735005625914873 169.57676224990132
+            , Vec2 2.650349695751249 169.70562748477138
+            , Vec2 23.815850088147716 132.01232159196223
+            , Vec2 29.33260934530046 154.30061769351667
+            , Vec2 2.650349695751249 169.70562748477138
+            , Vec2 29.393459035464485 154.5464569351521
+            , Vec2 33.14562986446458 169.70562748477138 ]
+        p2 = Polygon
+            [ Vec2 (-0.4520657110437618) 170.4886282646589
+            , Vec2 1.3251748478756156 172.00089765020437
+            , Vec2 2.650349695751249 169.70562748477138 ]
+        result = differencePP p1 p2
+    in testVisual "Self-touching polygon (repeated non-adjacent vertex)" 220 140 "docs/geometry/clipping/polygon-polygon-difference-failure5" $ \_ ->
+        polygonBinaryOpRender p1 p2 result
+
+-- | Regression: the union of two triangles sharing one vertex (and a
+-- near-collinear knife edge emanating from it) produced a result polygon with
+-- a vertex that lies outside *both* input polygons. The stray vertex
+-- @Vec2 (-109.71428571428571) 219.42857142857142@ is the spurious one.
+--
+-- Every vertex of a correct union must lie in at least one of the input
+-- polygons (the union covers only points that are in A or in B), or on its
+-- boundary within a small tolerance (output vertices that coincide with input
+-- vertices may sit just outside due to FP noise).
+--
+-- To reproduce: Run current version of marching-cubes showcase, the problematic
+-- call ist number 0860 in the debug tracing output
+failure6 :: TestTree
+failure6 = testCase "Union vertices stay within input polygons (near-collinear shared vertex)" $ do
+    let p1 = Polygon
+            [ Vec2 (-197.28435427052983) 2.29527016543296
+            , Vec2 (-148.2945594148663) (-82.55754357695274)
+            , Vec2 (-149.61973426274193) 84.8528137423857 ]
+        p2 = Polygon
+            [ Vec2 (-149.61973426274193) 84.8528137423857
+            , Vec2 (-147.42145027803443) 85.6358145222732
+            , Vec2 (-100.62993940707837) 169.70562748477138 ]
+        result = unionPP p1 p2
+        allOutputCorners = concatMap (\(Polygon ps, _) -> ps) result
+        -- A point is "in or on" a polygon if it is inside, or close to an
+        -- edge (within 1e-6). Output vertices that coincide with input
+        -- vertices may sit a few ULPs outside; a genuine stray vertex like
+        -- @(-109.7, 219.4)@ is ~30 units away from every edge.
+        inOrOn p poly = pointInPolygon p poly
+            || any (<= 1e-6) [distanceFromLine p edge | edge <- polygonEdges poly]
+        outsideBoth p = not (inOrOn p p1) && not (inOrOn p p2)
+        bad = filter outsideBoth allOutputCorners
+    unless (null bad) $ assertFailure (unlines
+        $ "Union produced vertices outside both input polygons:"
+        : map (("  " ++) . show) bad)
+
+-- | Regression: two triangles sharing exactly one edge (and the two endpoints
+-- of that edge), but lying on opposite sides of it — so their interiors are
+-- disjoint. The difference A − B should therefore just be A. Before the fix
+-- the algorithm returned @[]@, dropping the entire subject polygon.
+failure7 :: TestTree
+failure7 = testCase "Difference of polygons sharing an edge with disjoint interiors returns A" $ do
+    let p1 = Polygon
+            [ Vec2 (-49.48783335088127) 83.99018576454353
+            , Vec2 96.65441486345144 (-2.29527016543296)
+            , Vec2 (-47.951856468256835) 84.8528137423857 ]
+        p2 = Polygon
+            [ Vec2 (-47.951856468256835) 84.8528137423857
+            , Vec2 96.65441486345144 (-2.29527016543296)
+            , Vec2 96.65441486345144 2.29527016543296 ]
+        result = differencePP p1 p2
+    assertEqual "Difference should be the first polygon" (Expected [p1]) (Actual (map fst result))
+
+-- | Regression: two polygons with several near-collinear vertices along a
+-- shared horizontal line (@y ≈ -127.27922@) overflowed 'Multwomap' in the
+-- Margalit–Knott algorithm. Polygon A is a thin sliver of three nearly
+-- collinear points on that line; polygon B straddles it with three vertices
+-- on the line (one shared with A within FP noise) and one vertex above.
+-- Before the fix, 'MM.union' reported an overflow because a shared vertex
+-- ended up with three distinct outgoing fragments.
+failure8 :: TestTree
+failure8 = testCase "Near-collinear shared-edge sliver does not overflow" $ do
+    let p1 = Polygon
+            [ Vec2 1.0923520748643103 (-127.27922061357854)
+            , Vec2 1.9146085772853934 (-127.27922061357857)
+            , Vec2 2.3846045774775257 (-127.27922061357857) ]
+        p2 = Polygon
+            [ Vec2 (-1.6503855755971557) (-124.4206689445655)
+            , Vec2 4.824526000952936 (-127.27922061357856)
+            , Vec2 0.0 (-127.27922061357854)
+            , Vec2 (-1.1867706041389852) (-127.27922061357854) ]
+    -- All three exported operations should terminate without throwing a
+    -- 'bugError' overflow. We don't assert on the exact result geometry; the
+    -- regression is the crash itself.
+    _ <- evaluate (length (unionPP p1 p2))
+    _ <- evaluate (length (intersectionPP p1 p2))
+    _ <- evaluate (length (differencePP p1 p2))
+    pure ()

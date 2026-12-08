@@ -1,10 +1,10 @@
+{-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE FunctionalDependencies #-}
+{-# LANGUAGE MultiParamTypeClasses #-}
 module Geometry.Core (
     -- * Primitives
     -- ** 2D Vectors
       Vec2(..)
-    , dotProduct
-    , norm
-    , normSquare
     , polar
 
     -- ** Lines
@@ -73,6 +73,7 @@ module Geometry.Core (
     -- ** Vector arithmetic
     , VectorSpace(..)
     , vsum
+    , EuclideanSpace(..)
 
     -- * Transformations
     , Transform(..)
@@ -121,6 +122,13 @@ module Geometry.Core (
     , direction
     , module Data.Sequential
     , Group(..)
+
+    -- ** 3D Vectors
+    , Vec3(..)
+    , crossProduct3
+    , Triangle3(..)
+    , Projection(..)
+    , depthSorted
 ) where
 
 
@@ -164,6 +172,16 @@ instance NFData Vec2 where rnf _ = ()
 instance MWC.UniformRange Vec2 where
     uniformRM (Vec2 xMin yMin, Vec2 xMax yMax) gen =
         Vec2 <$> MWC.uniformRM (xMin, xMax) gen <*> MWC.uniformRM (yMin, yMax) gen
+
+data Vec3 = Vec3 !Double !Double !Double deriving (Eq, Ord, Show)
+
+instance NFData Vec3 where rnf _ = ()
+
+instance MWC.UniformRange Vec3 where
+    uniformRM (Vec3 xMin yMin zMin, Vec3 xMax yMax zMax) gen = Vec3
+        <$> MWC.uniformRM (xMin, xMax) gen
+        <*> MWC.uniformRM (yMin, yMax) gen
+        <*> MWC.uniformRM (zMin, zMax) gen
 
 -- | Explicit type for polylines. Useful in type signatures, beacuse [[[Vec2]]] is
 -- really hard to read. Also makes some typeclass instances clearer, such as
@@ -1076,27 +1094,41 @@ instance VectorSpace Vec2 where
     negateV (Vec2 x y) = Vec2 (-x) (-y)
     zero = Vec2 0 0
 
+instance VectorSpace Vec3 where
+    Vec3 x1 y1 z1 +. Vec3 x2 y2 z2 = Vec3 (x1+x2) (y1+y2) (z1+z2)
+    a *. Vec3 x y z = Vec3 (a*x) (a*y) (a*z)
+    negateV (Vec3 x y z) = Vec3 (-x) (-y) (-z)
+    zero = Vec3 0 0 0
+
 -- | Dot product.
 --
 -- \[ \begin{pmatrix}a \\ b\end{pmatrix} \cdot \begin{pmatrix}x \\ y\end{pmatrix}\ = ax + by\]
 --
 -- Can be used to check whether two vectors point into the same direction (product > 0).
-dotProduct :: Vec2 -> Vec2 -> Double
-dotProduct (Vec2 x1 y1) (Vec2 x2 y2) = x1*x2 + y1*y2
+class VectorSpace vec => EuclideanSpace vec where
+    dotProduct :: vec -> vec -> Double
 
--- | Euclidean norm.
---
--- \[ \|\mathbf v\| = \sqrt{v_x^2 + v_y^2} \]
-norm :: Vec2 -> Double
-norm = sqrt . normSquare
+    -- | Euclidean norm. In 2D:
+    --
+    -- \[ \|\mathbf v\| = \sqrt{v_x^2 + v_y^2} \]
+    norm :: vec -> Double
+    norm = sqrt . normSquare
 
--- | Squared Euclidean norm. Does not require a square root, and is thus
--- suitable for sorting points by distance without excluding certain kinds of
--- numbers such as rationals.
---
--- \[ \|\mathbf v\|^2 = v_x^2 + v_y^2 \]
-normSquare :: Vec2 -> Double
-normSquare v = dotProduct v v
+    -- | Squared Euclidean norm. Does not require a square root, and is thus
+    -- suitable for sorting points by distance without excluding certain kinds of
+    -- numbers such as rationals.
+    --
+    -- In 2D:
+    --
+    -- \[ \|\mathbf v\|^2 = v_x^2 + v_y^2 \]
+    normSquare :: vec -> Double
+    normSquare v = dotProduct v v
+
+instance EuclideanSpace Vec2 where
+    dotProduct (Vec2 x1 y1) (Vec2 x2 y2) = x1*x2 + y1*y2
+
+instance EuclideanSpace Vec3 where
+    dotProduct (Vec3 x1 y1 z1) (Vec3 x2 y2 z2) = x1*x2 + y1*y2 + z1*z2
 
 -- | Construct a 'Vec2' from polar coordinates.
 --
@@ -2083,6 +2115,12 @@ adjacentIntersections edges = zipWith
 cross :: Vec2 -> Vec2 -> Double
 cross (Vec2 x1 y1) (Vec2 x2 y2) = det (Mat2 x1 y1 x2 y2)
 
+-- | Cross product of two 3D vectors.
+--
+-- \[ \mathbf{a} \times \mathbf{b} = \begin{pmatrix} a_y b_z - a_z b_y \\ a_z b_x - a_x b_z \\ a_x b_y - a_y b_x \end{pmatrix} \]
+crossProduct3 :: Vec3 -> Vec3 -> Vec3
+crossProduct3 (Vec3 x1 y1 z1) (Vec3 x2 y2 z2) = Vec3 (y1*z2 - z1*y2) (z1*x2 - x1*z2) (x1*y2 - y1*x2)
+
 -- | Determinant a matrix.
 det :: Mat2 -> Double
 det (Mat2 a11 a12 a21 a22) = a11*a22 - a12*a21
@@ -2281,3 +2319,50 @@ reflection ray mirror
           where
             mirrorAxis = perpendicularLineThrough iPoint mirror
             ray' = transform (mirrorAlong mirrorAxis) ray
+
+data Triangle3 = Triangle3
+    { _triNormal   :: !Vec3
+    , _triVertices  :: !(Vec3, Vec3, Vec3)
+    } deriving (Eq, Ord, Show)
+
+instance NFData Triangle3 where
+    rnf (Triangle3 n (a, b, c)) = rnf n `seq` rnf a `seq` rnf b `seq` rnf c
+
+class Projection a b | a -> b where
+    projection :: Vec3 -> a -> b
+
+instance Projection Vec3 Vec2 where
+    projection n v =
+        let nHat = n /. norm n
+            arbitrary = if abs (dotProduct nHat (Vec3 1 0 0)) > 0.9
+                        then Vec3 0 1 0
+                        else Vec3 1 0 0
+            uRaw = arbitrary -. dotProduct arbitrary nHat *. nHat
+            u = uRaw /. norm uRaw
+            w = crossProduct3 nHat u
+        in Vec2 (dotProduct v u) (dotProduct v w)
+
+instance Projection [Vec3] [Vec2] where
+    projection n = fmap (projection n)
+
+instance Projection Triangle3 Polygon where
+    projection n tri =
+        let (v1, v2, v3) = _triVertices tri
+        in Polygon [projection n v1, projection n v2, projection n v3]
+
+instance Projection [Triangle3] [Polygon] where
+    projection n = fmap (projection n)
+
+-- | Sort by depth along the viewing direction, closest first. A triangle is
+-- closer to the viewer the larger the dot product of its vertices with the
+-- viewing direction is.
+depthSorted
+    :: Vec3 -- ^ Normal (pointing towards the viewer)
+    -> [Triangle3]
+    -> [Triangle3]
+depthSorted normal = sortOn (negate . triDepth)
+  where
+    -- Average dot product of the triangle’s vertices with the viewing
+    -- direction. Used as the depth metric.
+    triDepth (Triangle3 _ (v1, v2, v3)) =
+        (dotProduct v1 normal + dotProduct v2 normal + dotProduct v3 normal) / 3
