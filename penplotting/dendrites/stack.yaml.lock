@@ -5,6 +5,24 @@
 
 packages:
 - completed:
+    commit: fdb0d20d33d8bb3a94d73f98e25da16d8f17234e
+    git: https://github.com/fmthoma/generative-art
+    name: generative-art
+    pantry-tree:
+      sha256: 69d44dc02d7a246f65892193bf3d3c2bd6780b68f63ccc9377667d3101977504
+      size: 23131
+    version: 0.1.0.0
+  original:
+    commit: fdb0d20d33d8bb3a94d73f98e25da16d8f17234e
+    git: https://github.com/fmthoma/generative-art
+- completed:
+    hackage: r-tree-1.0.0.0@sha256:5e0129ce5d5b5f50726f24ee6279a6ae79c84d9ee810a132b7d85bbee8b22977,2959
+    pantry-tree:
+      sha256: 9d22d9f506548d6ead7ef37b2018279fa1ef8883b3859234871337e5c7359d76
+      size: 1295
+  original:
+    hackage: r-tree-1.0.0.0
+- completed:
     hackage: Noise-1.0.6@sha256:7eb0d021e334ca2341a9cb51eac7d6f2c76b4e4e1a27264509b38264dc202b32,1994
     pantry-tree:
       sha256: 27a9154935b4d30a22830477c60c5108fd713a184d456272c2fccbf361d2395f

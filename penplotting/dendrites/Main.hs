@@ -13,23 +13,24 @@ import System.Random.MWC.Distributions
 
 import Draw
 import Draw.Plotting
-import Geometry
+import Geometry hiding (Line)
 import Geometry.Shapes
 
 
 
 picWidth, picHeight :: Num a => a
-picWidth = 200
-picHeight = 200
+picWidth = 430
+picHeight = 430
 
 canvas :: Polygon
 canvas = transform (translate (Vec2 (picWidth/2) (picHeight/2)) <> scale' (picWidth/2) (picHeight/2)) (regularPolygon 32)
 
+-- ghcid --command='stack ghci penplotting-dendrites:exe:penplotting-dendrites' --test=main --no-title --warnings
 main :: IO ()
 main = do
     gen <- create
     let seeds = [Vec2 (0.1 * picWidth) (0.5 * picHeight), Vec2 (0.9 * picWidth) (0.5 * picHeight)]
-        radius = 2
+        radius = 3
     dendrites <- growDendrites gen seeds radius
 
     render "out/dendrites.png" picWidth picHeight $ do
@@ -43,6 +44,8 @@ main = do
             { _feedrate = 3000
             , _zTravelHeight = 3
             , _zDrawingHeight = -2
+            , _repositionThreshold = 0.01
+            , _previewPenWidth = 0.5
             }
 
         penChange = withDrawingHeight 0 $ do
@@ -55,26 +58,32 @@ main = do
                 penChange
                 plotDendrite (root dendrite) dendrite
 
-    renderPreview "out/dendrites.png" 1 plotResult
-    writeGCodeFile "dendrites.g" plotResult
+    renderPreview "out/dendrites.png" 30 plotResult
+    writeGCodeFile "out/dendrites.g" plotResult
 
 drawDendrite :: Vec2 -> Dendrite -> C.Render ()
 drawDendrite parent (Node p children) = do
     sketch (Line parent p)
     C.stroke
     when (null children) $ do
-        sketch (Circle p 2)
+        sketch (Circle p 3)
         C.stroke
     for_ children $ drawDendrite p
 
 plotDendrite :: Vec2 -> Dendrite -> Plot ()
 plotDendrite parent (Node p children) = do
-    let branch = Line parent p
-    plot branch
-    when (null children) $ do
-        plot (Line p (p +. 0.4 *. direction branch))
-        plot (Circle p 0.4)
-    for_ children $ plotDendrite p
+    let dir = (p -. parent) /. norm (p -. parent)
+    case children of
+        [] -> do
+            let p1 = p -. 0.8 *. dir
+                p2 = p -. 0.4 *. dir
+            plot (Line parent p1)
+            plot (Circle p 0.8)
+            plot (Line p1 p2)
+            plot (Circle p 0.4)
+        _ -> do
+            plot (Line parent p)
+            for_ children $ plotDendrite p
 
 growDendrites :: GenIO -> [Vec2] -> Double -> IO [Dendrite]
 growDendrites gen seeds radius = fmap _result <$> loop (S.fromList seeds) (V.fromList (initialState <$> seeds))
@@ -141,4 +150,15 @@ candidates gen GrowthState{..} p = fmap catMaybes $ replicateM 20 $ do
         guard (not (any (\q -> norm (p' -. q) <= _radius) _allNodes))
         Just p'
 
+-- Same as Geometry.Line, but with a Plotting instance that guarantees it to be drawn in the intended direction
+data Line = Line Vec2 Vec2
 
+instance Sketch Line where
+    sketch (Line start end) = do
+        moveToVec start
+        lineToVec end
+
+instance Plotting Line where
+    plot (Line a b) = commented "Line" $ do
+        repositionTo a
+        lineTo b
