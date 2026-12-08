@@ -15,15 +15,15 @@ import qualified Graphics.Rendering.Cairo as C
 
 
 width, height :: Num a => a
-width = 160
-height = 80
+width = 20
+height = 20
 
 picWidth, picHeight :: Num a => a
 picWidth = 480
 picHeight = 280
 
 count :: Integral a => a
-count = (width * height) `div` 50
+count = 3 * (width * height) `div` 50
 
 main :: IO ()
 main = do
@@ -76,7 +76,7 @@ heightField :: Vec2 -> Double
 heightField p = 8 + 12 * perlin2 perlinParams p
 
 perlinParams :: PerlinParameters
-perlinParams = def { _perlinFrequency = 1 / 80, _perlinOctaves = 5, _perlinSeed = 42 }
+perlinParams = def { _perlinFrequency = 1 / 40, _perlinOctaves = 5, _perlinSeed = 29 }
 
 -- | Perlin noise fields that shift the top and middle level in xy direction,
 -- respectively.
@@ -89,8 +89,8 @@ middleShift = perlinShift 4
 perlinShift :: Double -> Vec2 -> Vec2
 perlinShift strength p = strength *. Vec2 (perlin2 shiftParamsX p) (perlin2 shiftParamsY p)
   where
-    shiftParamsX = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 100 }
-    shiftParamsY = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 101 }
+    shiftParamsX = def { _perlinFrequency = 1 / 40, _perlinOctaves = 2, _perlinSeed = 100 }
+    shiftParamsY = def { _perlinFrequency = 1 / 40, _perlinOctaves = 2, _perlinSeed = 101 }
 
 -- | The logistic function, cf. <https://en.wikipedia.org/wiki/Logistic_function>:
 -- @k@ is the growth rate (negative for a decreasing curve), and @x0@ the value of the midpoint.
