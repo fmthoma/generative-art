@@ -73,7 +73,7 @@ main = do
 
 -- | Height of the terrain above the drawing plane.
 heightField :: Vec2 -> Double
-heightField p = 8 + 16 * perlin2 perlinParams p
+heightField p = 8 + 12 * perlin2 perlinParams p
 
 perlinParams :: PerlinParameters
 perlinParams = def { _perlinFrequency = 1 / 80, _perlinOctaves = 5, _perlinSeed = 42 }
@@ -81,19 +81,16 @@ perlinParams = def { _perlinFrequency = 1 / 80, _perlinOctaves = 5, _perlinSeed 
 -- | Perlin noise fields that shift the top and middle level in xy direction,
 -- respectively.
 topShift, middleShift :: Vec2 -> Vec2
-topShift = perlinShift 3 topShiftParams
-middleShift = perlinShift 3 middleShiftParams
+topShift = perlinShift 8
+middleShift = perlinShift 4
 
 -- | Shift in xy direction given by two perlin noise fields, one for each
 -- direction. Both use the same parameters, but different seeds.
-perlinShift :: Double -> PerlinParameters -> Vec2 -> Vec2
-perlinShift strength params p = strength *. Vec2 (perlin2 params p) (perlin2 params' p)
+perlinShift :: Double -> Vec2 -> Vec2
+perlinShift strength p = strength *. Vec2 (perlin2 shiftParamsX p) (perlin2 shiftParamsY p)
   where
-    params' = params { _perlinSeed = _perlinSeed params + 1 }
-
-topShiftParams, middleShiftParams :: PerlinParameters
-topShiftParams = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 100 }
-middleShiftParams = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 200 }
+    shiftParamsX = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 100 }
+    shiftParamsY = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 101 }
 
 -- | A cell becomes a block: the cell polygon is shrunk and smoothed separately
 -- for each level (see 'bottomLevel', 'middleLevel', 'topLevel'), and the
