@@ -3,7 +3,6 @@ module Geometry.Algorithms.Contour (
   , Grid(..)
   , isoSurfaces
   , Grid3(..)
-  , writeSTL
 ) where
 
 import Geometry.Algorithms.Contour.MarchingSquares

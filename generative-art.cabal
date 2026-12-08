@@ -284,6 +284,7 @@ library
       Draw.Plotting.GCode
       Draw.Plotting.PaperSize
       Draw.Text
+      Draw.ThreeD
       Draw.Trace
       Geometry
       Geometry.Algorithms.Clipping

@@ -9,6 +9,7 @@ import System.Random.MWC
 import Text.Printf
 
 import Draw
+import Draw.ThreeD
 import Geometry
 import Geometry.Algorithms.Culling
 import Geometry.Chaotic

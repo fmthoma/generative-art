@@ -1,8 +1,11 @@
 module Test.Geometry.ThreeD (tests) where
 
+import Data.List (isInfixOf)
 import Graphics.Rendering.Cairo as Cairo hiding (transform)
 
 import Draw
+import Draw.ThreeD (writeSolidSTL)
+import Geometry.Algorithms.Triangulate (triangulate3)
 import Geometry.Core
 import Geometry.ThreeD
 
@@ -24,6 +27,7 @@ tests = testGroup "ThreeD.hs"
     , test_transformNormal3
     , test_extrudeVisual
     , test_loftVisual
+    , test_stlExport
     ]
 
 test_mat3SemigroupAssociativity :: TestTree
@@ -222,6 +226,65 @@ test_loftVisual = testVisual "Loft between polygons" 420 360 "docs/geometry/thre
                 setColor black
                 moveToVec (isometric center +. Vec2 55 0)
                 showText name
+
+
+
+test_stlExport :: TestTree
+test_stlExport = testGroup "STL export"
+    [ test_triangulate3
+    , test_writeSolidSTL
+    ]
+
+test_triangulate3 :: TestTree
+test_triangulate3 = testGroup "triangulate3"
+    [ testCase "A square is triangulated into two triangles with correct normals" $ do
+        let square = Polygon3 [ Vec3 0 0 0, Vec3 1 0 0, Vec3 1 1 0, Vec3 0 1 0 ]
+            tris = triangulate3 square
+        assertEqual "" (Expected 2) (Actual (length tris))
+        assertEqual "" (Expected True) (Actual (all (\t -> _triNormal t == Vec3 0 0 1) tris))
+    , testCase "An L-shape is triangulated into four triangles of correct total area" $ do
+        let lShape = Polygon3 [ Vec3 0 0 0, Vec3 2 0 0, Vec3 2 1 0, Vec3 1 1 0, Vec3 1 2 0, Vec3 0 2 0 ]
+            tris = triangulate3 lShape
+        assertEqual "" (Expected 4) (Actual (length tris))
+        assertApproxEqual "" (ExpectedWithin 1e-10 3) (Actual (sum (triangleArea <$> tris)))
+    , testCase "A non-planar quad is triangulated into two triangles" $
+        assertEqual "" (Expected 2) (Actual (length (triangulate3 (Polygon3 [ Vec3 0 0 0, Vec3 1 0 0, Vec3 1 1 0, Vec3 0 1 1 ]))))
+    , testCase "Degenerate polygons are rejected" $ do
+        assertEqual "" (Expected []) (Actual (triangulate3 (Polygon3 [ Vec3 0 0 0, Vec3 1 0 0 ])))
+        assertEqual "" (Expected []) (Actual (triangulate3 (Polygon3 [ zero, zero, zero ])))
+    , testProperty "Triangulating transformed hexagons" $
+        forAll genTransformation3 $ \trafo ->
+            let hexagon = transform3 trafo (regularHexagon 50)
+                tris = triangulate3 hexagon
+                normals = _triNormal <$> tris
+                hexagonArea = 3 * sqrt 3 * 2500 / 2
+                areaScale = norm (transformNormal3 trafo (Vec3 0 0 1))
+            in  length tris === 4
+                    .&&. all (\n -> norm n ~== 1) normals
+                    .&&. all (\n -> n ~== head normals) normals
+                    .&&. approxEqual (Tolerance 1e-5)
+                            (sum (triangleArea <$> tris))
+                            (areaScale * hexagonArea)
+    ]
+
+test_writeSolidSTL :: TestTree
+test_writeSolidSTL = testCase "writeSolidSTL serialises an extruded hexagon" $ do
+    let polygon = transform3 (rotateX (deg 25)) (regularHexagon 50)
+        Solid faces = extrude (Vec3 0 0 10) polygon
+        path = "/tmp/generative-art-writeSolidSTL.stl"
+    writeSolidSTL path (Solid faces)
+    contents <- readFile path
+    let fileLines = lines contents
+        facetCount = length (filter (isInfixOf "facet normal") fileLines)
+        triangleCount = length (concatMap triangulate3 faces)
+    assertEqual "" (Expected "solid model") (Actual (head fileLines))
+    assertEqual "" (Expected "endsolid model") (Actual (last fileLines))
+    assertEqual "" (Expected 20) (Actual triangleCount)
+    assertEqual "" (Expected triangleCount) (Actual facetCount)
+
+-- | Area of a triangle in 3D space.
+triangleArea :: Triangle3 -> Double
+triangleArea (Triangle3 _ (a, b, c)) = norm (crossProduct3 (b -. a) (c -. a)) / 2
 
 
 
