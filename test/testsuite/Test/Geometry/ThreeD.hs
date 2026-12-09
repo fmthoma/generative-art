@@ -4,7 +4,7 @@ import Data.List (isInfixOf, isPrefixOf, sort)
 import Graphics.Rendering.Cairo as Cairo hiding (transform)
 
 import Draw
-import Draw.ThreeD (writeOBJ, writeSolidOBJ, writeSolidSTL)
+import Draw.ThreeD (writeOBJ, writeSolidsOBJ, writeSolidsSTL)
 import Geometry.Algorithms.Triangulate (triangulate3)
 import Geometry.Core
 import Geometry.ThreeD
@@ -233,7 +233,7 @@ test_loftVisual = testVisual "Loft between polygons" 420 360 "docs/geometry/thre
 test_stlExport :: TestTree
 test_stlExport = testGroup "STL export"
     [ test_triangulate3
-    , test_writeSolidSTL
+    , test_writeSolidsSTL
     ]
 
 test_triangulate3 :: TestTree
@@ -268,20 +268,25 @@ test_triangulate3 = testGroup "triangulate3"
                             (areaScale * hexagonArea)
     ]
 
-test_writeSolidSTL :: TestTree
-test_writeSolidSTL = testCase "writeSolidSTL serialises an extruded hexagon" $ do
+test_writeSolidsSTL :: TestTree
+test_writeSolidsSTL = testCase "writeSolidsSTL stores each solid as a separate component" $ do
     let polygon = transform3 (rotateX (deg 25)) (regularHexagon 50)
         Solid faces = extrude (Vec3 0 0 10) polygon
-        path = "/tmp/generative-art-writeSolidSTL.stl"
-    writeSolidSTL path (Solid faces)
+        path = "/tmp/generative-art-writeSolidsSTL.stl"
+    writeSolidsSTL path [Solid faces, Solid faces]
     contents <- readFile path
     let fileLines = lines contents
+        componentLines = filter (isInfixOf "solid component_") fileLines
         facetCount = length (filter (isInfixOf "facet normal") fileLines)
         triangleCount = length (concatMap triangulate3 faces)
     assertEqual "" (Expected "solid model") (Actual (head fileLines))
     assertEqual "" (Expected "endsolid model") (Actual (last fileLines))
+    assertEqual
+        ""
+        (Expected ["  solid component_0", "  endsolid component_0", "  solid component_1", "  endsolid component_1"])
+        (Actual componentLines)
     assertEqual "" (Expected 20) (Actual triangleCount)
-    assertEqual "" (Expected triangleCount) (Actual facetCount)
+    assertEqual "" (Expected (2 * triangleCount)) (Actual facetCount)
 
 test_objExport :: TestTree
 test_objExport = testGroup "OBJ export"
@@ -307,25 +312,45 @@ test_objExport = testGroup "OBJ export"
                 , "f 2 4 3"
                 ])
             (Actual (lines contents))
-    , test_writeSolidOBJ
+    , test_writeSolidsOBJ
+    , test_writeSolidsOBJMultiple
     ]
 
-test_writeSolidOBJ :: TestTree
-test_writeSolidOBJ = testCase "writeSolidOBJ serialises an extruded hexagon as n-gons" $ do
+test_writeSolidsOBJ :: TestTree
+test_writeSolidsOBJ = testCase "writeSolidsOBJ serialises an extruded hexagon as n-gons" $ do
     let polygon = transform3 (rotateX (deg 25)) (regularHexagon 50)
         Solid faces = extrude (Vec3 0 0 10) polygon
-        path = "/tmp/generative-art-writeSolidOBJ.obj"
-    writeSolidOBJ path (Solid faces)
+        path = "/tmp/generative-art-writeSolidsOBJ.obj"
+    writeSolidsOBJ path [Solid faces]
     contents <- readFile path
     let fileLines = lines contents
+        objectLines = filter ("o " `isPrefixOf`) fileLines
         vertexLines = filter ("v " `isPrefixOf`) fileLines
         faceLines = filter ("f " `isPrefixOf`) fileLines
         faceCornerCounts = sort (length . tail . words <$> faceLines)
         allVertexIndices = concatMap (map read . tail . words) faceLines :: [Int]
+    assertEqual "" (Expected ["o solid_0"]) (Actual objectLines)
     assertEqual "" (Expected 12) (Actual (length vertexLines))
     assertEqual "" (Expected 8) (Actual (length faceLines))
     assertEqual "" (Expected [4, 4, 4, 4, 4, 4, 6, 6]) (Actual faceCornerCounts)
     assertEqual "" (Expected (concatMap (replicate 3) [1 .. 12])) (Actual (sort allVertexIndices))
+
+test_writeSolidsOBJMultiple :: TestTree
+test_writeSolidsOBJMultiple = testCase "writeSolidsOBJ stores each solid as a separate object" $ do
+    let polygon = transform3 (rotateX (deg 25)) (regularHexagon 50)
+        Solid faces = extrude (Vec3 0 0 10) polygon
+        path = "/tmp/generative-art-writeSolidsOBJ-multiple.obj"
+    writeSolidsOBJ path [Solid faces, Solid faces]
+    contents <- readFile path
+    let fileLines = lines contents
+        objectLines = filter ("o " `isPrefixOf`) fileLines
+        faceLines = filter ("f " `isPrefixOf`) fileLines
+        faceIndices = map (map read . tail . words) faceLines :: [[Int]]
+    assertEqual "" (Expected ["o solid_0", "o solid_1"]) (Actual objectLines)
+    -- OBJ vertex indices are file-wide, so the second object continues the
+    -- vertex counter instead of restarting at 1.
+    assertEqual "" (Expected (concatMap (replicate 3) [1 .. 12])) (Actual (sort (concat (take 8 faceIndices))))
+    assertEqual "" (Expected (concatMap (replicate 3) [13 .. 24])) (Actual (sort (concat (drop 8 faceIndices))))
 
 -- | Area of a triangle in 3D space.
 triangleArea :: Triangle3 -> Double

@@ -115,9 +115,9 @@ drawIsometric name blocks = do
             C.stroke
 
 export3D :: String -> [Solid] -> IO ()
-export3D name blocks = for_ (zip [0 :: Int ..] blocks) $ \(i, block) -> do
-        writeSolidSTL (printf "out/coral_sponge_%s_%03d.stl" name i) block
-        writeSolidOBJ (printf "out/coral_sponge_%s_%03d.obj" name i) block
+export3D name blocks = do
+    writeSolidsOBJ (printf "out/coral_sponge_%s.obj" name) blocks
+    writeSolidsSTL (printf "out/coral_sponge_%s.stl" name) blocks
 
 -- | A cell becomes a block: the cell polygon is shrunk and smoothed separately
 -- for each level (see 'bottomLevel', 'middleLevel', 'topLevel'), and the

@@ -7,9 +7,9 @@
 -- for 3D printing, or mesh processing tools such as Blender.
 module Draw.ThreeD (
       writeSTL
-    , writeSolidSTL
+    , writeSolidsSTL
     , writeOBJ
-    , writeSolidOBJ
+    , writeSolidsOBJ
     ) where
 
 import Data.Foldable (for_)
@@ -49,23 +49,25 @@ writeSTL filePath components = do
     hPutStrLn h "endsolid model"
     hClose h
 
--- | Serialise a 'Solid' to an ASCII STL file. Each face of the solid is
--- triangulated with 'Geometry.Algorithms.Triangulate.triangulate3'; the solid
--- is written as a single connected component.
+-- | Serialise 'Solid's to an ASCII STL file. Each face of each solid is
+-- triangulated with 'Geometry.Algorithms.Triangulate.triangulate3'; each solid
+-- is written as its own connected component (a nested @solid component_N@),
+-- so that downstream tools can address the solids individually.
 --
 -- >>> import Geometry.ThreeD (extrude)
 -- >>> :{
 -- do
---   writeSolidSTL "/tmp/writeSolidSTL.stl" (extrude (Vec3 0 0 1) (Polygon3 [Vec3 0 0 0, Vec3 1 0 0, Vec3 0 1 0]))
---   contents <- readFile "/tmp/writeSolidSTL.stl"
+--   writeSolidsSTL "/tmp/writeSolidsSTL.stl" [extrude (Vec3 0 0 1) (Polygon3 [Vec3 0 0 0, Vec3 1 0 0, Vec3 0 1 0])]
+--   contents <- readFile "/tmp/writeSolidsSTL.stl"
 --   print (length (lines contents))
 -- :}
 -- 60
-writeSolidSTL
+writeSolidsSTL
     :: FilePath
-    -> Solid -- ^ Solid to export
+    -> [Solid] -- ^ Solids to export, one connected component each
     -> IO ()
-writeSolidSTL filePath (Solid faces) = writeSTL filePath [concatMap triangulate3 faces]
+writeSolidsSTL filePath solids =
+    writeSTL filePath [concatMap triangulate3 faces | Solid faces <- solids]
 
 -- | Serialise a list of polygons as a Wavefront OBJ file. Unlike 'writeSTL',
 -- polygons are exported as n-gon faces (@f v1 v2 … vN@), preserving them
@@ -102,37 +104,72 @@ writeOBJ
     -> IO ()
 writeOBJ filePath polygons = do
     h <- openFile filePath WriteMode
-    let
-        assignVertex (vertexMap, nextIndex) v = case Map.lookup v vertexMap of
-            Just i -> ((vertexMap, nextIndex), i)
-            Nothing -> ((Map.insert v nextIndex vertexMap, nextIndex + 1), nextIndex)
-        ((indexMap, _), faceIndices) =
-            mapAccumL (\state (Polygon3 corners) -> mapAccumL assignVertex state corners) (Map.empty, 1 :: Int) polygons
-        vertices = (zUpToYUp . fst) <$> sortOn snd (Map.toList indexMap)
+    let (_, vertices, faceIndices) = assignOBJIndices (1 :: Int) polygons
     for_ vertices $ \(Vec3 x y z) ->
         hPutStrLn h $ "v " ++ show x ++ " " ++ show y ++ " " ++ show z
     for_ faceIndices $ \indices ->
         hPutStrLn h $ "f " ++ unwords (show <$> indices)
     hClose h
 
+-- | OBJ vertex bookkeeping shared by 'writeOBJ' and 'writeSolidsOBJ': assign
+-- vertex indices to the corners of the given polygons, deduplicating equal
+-- positions so that the result is a stitched mesh rather than a bag of
+-- unrelated polygons. The vertex counter is threaded, so multiple calls assign
+-- global (file-wide) indices as the OBJ format requires; deduplication,
+-- however, never spans calls, so separate objects get separate vertices even
+-- if they share a position.
+assignOBJIndices
+    :: Int -- ^ Global vertex counter, i.e. the index of the next vertex to be written
+    -> [Polygon3] -- ^ Polygons of a single object
+    -> ( Int -- ^ Updated global vertex counter
+       , [Vec3] -- ^ Vertices (Y-up), in the order in which they appear in the file
+       , [[Int]] -- ^ Faces, as lists of global vertex indices
+       )
+assignOBJIndices vertexCounter polygons =
+    let
+        assignVertex (vertexMap, counter) v = case Map.lookup v vertexMap of
+            Just i -> ((vertexMap, counter), i)
+            Nothing -> ((Map.insert v counter vertexMap, counter + 1), counter)
+        ((indexMap, finalCounter), faceIndices) =
+            mapAccumL (\state (Polygon3 corners) -> mapAccumL assignVertex state corners) (Map.empty, vertexCounter) polygons
+        vertices = (zUpToYUp . fst) <$> sortOn snd (Map.toList indexMap)
+    in (finalCounter, vertices, faceIndices)
+
 -- | Map from the library\'s Z-up orientation to the Y-up orientation that is
 -- the de-facto convention of the OBJ format.
 zUpToYUp :: Vec3 -> Vec3
 zUpToYUp (Vec3 x y z) = Vec3 x z (0 - y)
 
--- | Serialise a 'Solid' as a Wavefront OBJ file with one n-gon face per
--- polygon of the solid; see 'writeOBJ'.
+-- | Serialise 'Solid's as a Wavefront OBJ file with one n-gon face per
+-- polygon of each solid; see 'writeOBJ' for the details of the format. Each
+-- solid is stored as a separate @o@ object (@solid_0@, @solid_1@, …), so that
+-- downstream tools can address the solids individually. Vertices are stitched
+-- within each solid only; OBJ vertex indices are file-wide, so objects that
+-- share a position still get one vertex each, keeping the objects separate.
 --
 -- >>> import Geometry.ThreeD (extrude)
 -- >>> :{
 -- do
---   writeSolidOBJ "/tmp/writeSolidOBJ.obj" (extrude (Vec3 0 0 1) (Polygon3 [Vec3 0 0 0, Vec3 1 0 0, Vec3 0 1 0]))
---   contents <- readFile "/tmp/writeSolidOBJ.obj"
+--   writeSolidsOBJ "/tmp/writeSolidsOBJ.obj" [extrude (Vec3 0 0 1) (Polygon3 [Vec3 0 0 0, Vec3 1 0 0, Vec3 0 1 0])]
+--   contents <- readFile "/tmp/writeSolidsOBJ.obj"
 --   print (length (lines contents))
 -- :}
--- 11
-writeSolidOBJ
+-- 12
+writeSolidsOBJ
     :: FilePath
-    -> Solid -- ^ Solid to export
+    -> [Solid] -- ^ Solids to export, one object each
     -> IO ()
-writeSolidOBJ filePath (Solid faces) = writeOBJ filePath faces
+writeSolidsOBJ filePath solids = do
+    h <- openFile filePath WriteMode
+    let
+        objSolid vertexCounter (i, Solid faces) =
+            let (vertexCounter', vertices, faceIndices) = assignOBJIndices vertexCounter faces
+            in (vertexCounter', ("solid_" ++ show i, vertices, faceIndices))
+        (_, objects) = mapAccumL objSolid (1 :: Int) (zip [0 :: Int ..] solids)
+    for_ objects $ \(name, vertices, faceIndices) -> do
+        hPutStrLn h $ "o " ++ name
+        for_ vertices $ \(Vec3 x y z) ->
+            hPutStrLn h $ "v " ++ show x ++ " " ++ show y ++ " " ++ show z
+        for_ faceIndices $ \indices ->
+            hPutStrLn h $ "f " ++ unwords (show <$> indices)
+    hClose h

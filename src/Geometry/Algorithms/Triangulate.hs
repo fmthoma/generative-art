@@ -87,7 +87,7 @@ rotations = go []
 
 
 -- | Triangulate a 3D polygon with ear clipping, e.g. to export a 'Solid' as
--- STL (see @Draw.ThreeD.writeSolidSTL@).
+-- STL (see @Draw.ThreeD.writeSolidsSTL@).
 --
 -- Since 3D polygons are not necessarily planar, the polygon is first projected
 -- onto the plane of its @newellNormal@ (its best-fit plane), where ears are
