@@ -39,7 +39,19 @@ main = do
 
     let cells = bottomLevel <$> voronoi
         blocks = cellBlock <$> V.toList voronoi
-        viewDirection = Vec3 1 1 1
+
+    render "coral-sponge.svg" width height $ do
+        C.setLineWidth 0.2
+        for_ cells $ \cell -> do
+            sketch cell
+            C.stroke
+
+    drawIsometric "voronoi" blocks
+    export3D "voronoi" blocks
+
+drawIsometric :: String -> [Solid] -> IO ()
+drawIsometric name blocks = do
+    let viewDirection = Vec3 1 1 1
         sortedFaces = sortOn (\face -> polygon3Centroid face `dotProduct` viewDirection) (concatMap solidFaces blocks)
         drawnFaces = [ (zOf (polygon3Centroid face), projection viewDirection face) | face <- sortedFaces ]
         zMax = maximum (fst <$> drawnFaces)
@@ -49,13 +61,7 @@ main = do
         scaleFactor = min ((picWidth - 2 * margin) / (xMax - xMin)) ((picHeight - 2 * margin) / (yMax - yMin))
         Vec2 centerX centerY = boundingBoxCenter bb2D
 
-    render "coral-sponge.svg" width height $ do
-        C.setLineWidth 0.2
-        for_ cells $ \cell -> do
-            sketch cell
-            C.stroke
-
-    render "coral-sponge-3d.svg" picWidth picHeight $ do
+    render (printf "coral-sponge-%s-3d.svg" name) picWidth picHeight $ do
         C.translate (picWidth / 2) (picHeight / 2)
         C.scale scaleFactor scaleFactor
         C.translate (- centerX) (- centerY)
@@ -67,9 +73,10 @@ main = do
             C.setLineWidth 0.2
             C.stroke
 
-    for_ (zip [0 :: Int ..] blocks) $ \(i, block) -> do
-        writeSolidSTL (printf "out/coral_sponge_%03d.stl" i) block
-        writeSolidOBJ (printf "out/coral_sponge_%03d.obj" i) block
+export3D :: String -> [Solid] -> IO ()
+export3D name blocks = for_ (zip [0 :: Int ..] blocks) $ \(i, block) -> do
+        writeSolidSTL (printf "out/coral_sponge_%s_%03d.stl" name i) block
+        writeSolidOBJ (printf "out/coral_sponge_%s_%03d.obj" name i) block
 
 -- | Height of the terrain above the drawing plane.
 heightField :: Vec2 -> Double
