@@ -1,6 +1,7 @@
 module Main (main) where
 import Data.List (sortOn)
 import Geometry.Algorithms.Sampling
+import Geometry.Algorithms.Sampling.Vogel
 import System.Random.MWC
 import Text.Printf
 import qualified Data.Vector as V
@@ -15,19 +16,20 @@ import qualified Graphics.Rendering.Cairo as C
 
 
 width, height :: Num a => a
-width = 20
-height = 20
+width = 160
+height = 80
 
 picWidth, picHeight :: Num a => a
 picWidth = 480
 picHeight = 280
 
 count :: Integral a => a
-count = 3 * (width * height) `div` 50
+count = (width * height) `div` 50
 
 main :: IO ()
 main = do
     showcaseVoronoi
+    showcaseVogel
 
 showcaseVoronoi :: IO ()
 showcaseVoronoi = do
@@ -47,8 +49,8 @@ showcaseVoronoi = do
 
         -- | Shift in xy direction given by two perlin noise fields, one for each
         -- direction. Both use the same parameters, but different seeds.
-        perlinShift :: Double -> Vec2 -> Vec2
-        perlinShift strength p = 8 * strength *. Vec2 (perlin2 shiftParamsX p) (perlin2 shiftParamsY p)
+        perlinShift :: Vec2 -> Vec2
+        perlinShift p = 8 *. Vec2 (perlin2 shiftParamsX p) (perlin2 shiftParamsY p)
           where
             shiftParamsX = def { _perlinFrequency = 1 / 40, _perlinOctaves = 2, _perlinSeed = 100 }
             shiftParamsY = def { _perlinFrequency = 1 / 40, _perlinOctaves = 2, _perlinSeed = 101 }
@@ -68,6 +70,25 @@ showcaseVoronoi = do
 
     drawIsometric "voronoi" blocks
     export3D "voronoi" blocks
+
+showcaseVogel :: IO ()
+showcaseVogel = do
+    let extents = boundingBox [Vec2 0 0, Vec2 width height]
+        center = Vec2 (width/2) (height/2)
+        seeds = filter (`insideBoundingBox` extents) $ vogel VogelSamplingParams
+            { _vogelRadius = width / sqrt 2
+            , _vogelCenter = center
+            , _vogelDensity = 500 / width^2
+            }
+        delaunay = delaunayTriangulation seeds
+        cells = V.toList $ clipCellsToBox extents $ voronoiCells delaunay
+        blocks = cellBlock
+                (\vec -> 2 + 14 * exp (- 0.0005 * normSquare (vec -. center)))
+                (\vec -> 0.5 * exp (- 0.001 * normSquare (vec -. center)) *. (vec -. center))
+            <$> cells
+    drawIsometric "vogel" blocks
+    export3D "vogel" blocks
+
 
 drawIsometric :: String -> [Solid] -> IO ()
 drawIsometric name blocks = do
@@ -107,14 +128,14 @@ export3D name blocks = for_ (zip [0 :: Int ..] blocks) $ \(i, block) -> do
 -- (see 'topShift', 'middleShift'), each polygon point individually, before
 -- the points are translated in z direction. All levels need to have the same
 -- number of corners, so the same number of Chaikin smoothing steps.
-cellBlock :: (Vec2 -> Double) -> (Double -> Vec2 -> Vec2) -> Polygon -> Solid
+cellBlock :: (Vec2 -> Double) -> (Vec2 -> Vec2) -> Polygon -> Solid
 cellBlock heightField shift cell =
     let levelAt heightScale level = Polygon3
             [ Vec3 x y (heightScale * heightField (Vec2 x y))
-            | Vec2 x y <- map (\p -> p +. shift heightScale p) (polygonCorners (level cell))
+            | Vec2 x y <- map (\p -> p +. heightScale *. shift p) (polygonCorners (level cell))
             ]
         bottom = levelAt 0 bottomLevel
-        h = max 0 . minimum $ [heightField (p +. shift 0.5 p) | p <- polygonCorners cell]
+        h = max 0 . minimum $ [heightField (p +. 0.5 *. shift p) | p <- polygonCorners cell]
         middle = levelAt 0.5 (middleLevel h)
         top = levelAt 1 topLevel
         Solid walls = loft [bottom, middle, top]
