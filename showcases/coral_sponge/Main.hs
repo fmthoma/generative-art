@@ -27,18 +27,38 @@ count = 3 * (width * height) `div` 50
 
 main :: IO ()
 main = do
+    showcaseVoronoi
+
+showcaseVoronoi :: IO ()
+showcaseVoronoi = do
     gen <- initialize (V.fromList [width, height, count])
     let -- constructed so that we have roughly `count` points
         adaptiveRadius = sqrt (0.75 * width * height / fromIntegral count)
         bb = boundingBox [zero, Vec2 width height]
         poissonK = 4
         relax = V.toList . lloydRelaxation bb 1
+
+        -- | Height of the terrain above the drawing plane.
+        heightField :: Vec2 -> Double
+        heightField p = 8 + 12 * perlin2 perlinParams p
+
+        perlinParams :: PerlinParameters
+        perlinParams = def { _perlinFrequency = 1 / 40, _perlinOctaves = 5, _perlinSeed = 29 }
+
+        -- | Shift in xy direction given by two perlin noise fields, one for each
+        -- direction. Both use the same parameters, but different seeds.
+        perlinShift :: Double -> Vec2 -> Vec2
+        perlinShift strength p = 8 * strength *. Vec2 (perlin2 shiftParamsX p) (perlin2 shiftParamsY p)
+          where
+            shiftParamsX = def { _perlinFrequency = 1 / 40, _perlinOctaves = 2, _perlinSeed = 100 }
+            shiftParamsY = def { _perlinFrequency = 1 / 40, _perlinOctaves = 2, _perlinSeed = 101 }
+
     points <- relax . relax . relax <$> poissonDisc gen bb adaptiveRadius poissonK
 
     let voronoi = clipCellsToBox bb $ voronoiCells $ delaunayTriangulation points
 
     let cells = bottomLevel <$> voronoi
-        blocks = cellBlock <$> V.toList voronoi
+        blocks = cellBlock heightField perlinShift <$> V.toList voronoi
 
     render "coral-sponge.svg" width height $ do
         C.setLineWidth 0.2
@@ -78,34 +98,6 @@ export3D name blocks = for_ (zip [0 :: Int ..] blocks) $ \(i, block) -> do
         writeSolidSTL (printf "out/coral_sponge_%s_%03d.stl" name i) block
         writeSolidOBJ (printf "out/coral_sponge_%s_%03d.obj" name i) block
 
--- | Height of the terrain above the drawing plane.
-heightField :: Vec2 -> Double
-heightField p = 8 + 12 * perlin2 perlinParams p
-
-perlinParams :: PerlinParameters
-perlinParams = def { _perlinFrequency = 1 / 40, _perlinOctaves = 5, _perlinSeed = 29 }
-
--- | Perlin noise fields that shift the top and middle level in xy direction,
--- respectively.
-topShift, middleShift :: Vec2 -> Vec2
-topShift = perlinShift 8
-middleShift = perlinShift 4
-
--- | Shift in xy direction given by two perlin noise fields, one for each
--- direction. Both use the same parameters, but different seeds.
-perlinShift :: Double -> Vec2 -> Vec2
-perlinShift strength p = strength *. Vec2 (perlin2 shiftParamsX p) (perlin2 shiftParamsY p)
-  where
-    shiftParamsX = def { _perlinFrequency = 1 / 40, _perlinOctaves = 2, _perlinSeed = 100 }
-    shiftParamsY = def { _perlinFrequency = 1 / 40, _perlinOctaves = 2, _perlinSeed = 101 }
-
--- | The logistic function, cf. <https://en.wikipedia.org/wiki/Logistic_function>:
--- @k@ is the growth rate (negative for a decreasing curve), and @x0@ the value of the midpoint.
---
--- > f(x) = 1 / (1 + exp (-k * (x - x0)))
-logistic :: Double -> Double -> Double -> Double
-logistic k x0 x = 1 / (1 + exp (-k * (x - x0)))
-
 -- | A cell becomes a block: the cell polygon is shrunk and smoothed separately
 -- for each level (see 'bottomLevel', 'middleLevel', 'topLevel'), and the
 -- levels are stacked and connected with lofted walls. The bottom level lies on
@@ -115,45 +107,43 @@ logistic k x0 x = 1 / (1 + exp (-k * (x - x0)))
 -- (see 'topShift', 'middleShift'), each polygon point individually, before
 -- the points are translated in z direction. All levels need to have the same
 -- number of corners, so the same number of Chaikin smoothing steps.
-cellBlock :: Polygon -> Solid
-cellBlock cell =
-    let levelAt heightScale shift level = Polygon3
+cellBlock :: (Vec2 -> Double) -> (Double -> Vec2 -> Vec2) -> Polygon -> Solid
+cellBlock heightField shift cell =
+    let levelAt heightScale level = Polygon3
             [ Vec3 x y (heightScale * heightField (Vec2 x y))
-            | Vec2 x y <- map (\p -> p +. shift p) (polygonCorners (level cell))
+            | Vec2 x y <- map (\p -> p +. shift heightScale p) (polygonCorners (level cell))
             ]
-        bottom = levelAt 0 (const zero) bottomLevel
-        middle = levelAt 0.5 middleShift middleLevel
-        top = levelAt 1 topShift topLevel
+        bottom = levelAt 0 bottomLevel
+        h = max 0 . minimum $ [heightField (p +. shift 0.5 p) | p <- polygonCorners cell]
+        middle = levelAt 0.5 (middleLevel h)
+        top = levelAt 1 topLevel
         Solid walls = loft [bottom, middle, top]
         Polygon3 bottomCorners = bottom
     in  Solid (Polygon3 (reverse bottomCorners) : top : walls)
 
-bottomLevel, middleLevel, topLevel :: Polygon -> Polygon
+bottomLevel, topLevel :: Polygon -> Polygon
 bottomLevel cell = chaikin 0.25 . chaikin 0.1 $ transform (scaleAround (polygonCentroid cell) 0.95) cell
-middleLevel cell = chaikin 0.33 . chaikin 0.33 $ transform (scaleAround (polygonCentroid cell) (middleShrinkFactor cell)) cell
 topLevel cell = chaikin 0.25 . chaikin 0.2 $ transform (scaleAround (polygonCentroid cell) 0.9) cell
+middleLevel :: Double -> Polygon -> Polygon
+middleLevel h cell = chaikin 0.33 . chaikin 0.33 $ transform (scaleAround (polygonCentroid cell) (middleShrinkFactor h cell)) cell
 
 -- | Adaptive shrinking factor of the middle level. With @a = sqrt (polygon
 -- area)@ the size of the polygon, and @h@ the height of the lowest shifted
--- point, the shrinking factor is a 'logistic' curve in @h\/a@, with carrying
--- capacity 3\/4, growth rate -2, and midpoint 1:
---
--- > s = 1/4 + 3/4 * f (h/a)
---
--- i.e. it approaches 1 for flat blocks, and asymptotically approaches 1\/4
--- for large @h@. It stays below the upper bound @min 1 (a\/h)@ as long as that
--- bound is above the 1\/4 floor (up to @h ≈ 4a@); for taller blocks, the 1\/4
--- asymptote takes over.
---
--- The height @h@ is estimated by applying the middle level\'s shift field to
--- the corners of the unshrunk polygon: the shrunk polygon\'s corners would
--- introduce a circular dependency, since the shrinking factor depends on @h@.
-middleShrinkFactor :: Polygon -> Double
-middleShrinkFactor cell = minScale + (1 - minScale) * logistic (-10) 0.5 (h / a)
+-- point, the shrinking factor is a 'logistic' curve in @h\/a@, i.e. it
+-- approaches 1 for flat blocks, and asymptotically approaches @minScale@
+-- for large @h@.
+middleShrinkFactor :: Double -> Polygon -> Double
+middleShrinkFactor h cell = minScale + (1 - minScale) * logistic (-5) 1 (h / a)
   where
     minScale = 0.2
     a = sqrt (polygonArea cell)
-    h = max 0 . minimum $ [0.5 * heightField (p +. middleShift p) | p <- polygonCorners cell]
+
+-- | The logistic function, cf. <https://en.wikipedia.org/wiki/Logistic_function>:
+-- @k@ is the growth rate (negative for a decreasing curve), and @x0@ the value of the midpoint.
+--
+-- > f(x) = 1 / (1 + exp (-k * (x - x0)))
+logistic :: Double -> Double -> Double -> Double
+logistic k x0 x = 1 / (1 + exp (-k * (x - x0)))
 
 polygonCorners :: Polygon -> [Vec2]
 polygonCorners (Polygon ps) = ps
