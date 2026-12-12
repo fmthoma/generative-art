@@ -212,8 +212,10 @@ export3D name blocks = do
 cellBlock :: (Vec2 -> Double) -> (Vec2 -> Vec2) -> Polygon -> Solid
 cellBlock heightField shift cell =
     let levelAt heightScale level = Polygon3
-            [ Vec3 x y (heightScale * heightField (Vec2 x y))
-            | Vec2 x y <- map (\p -> p +. heightScale *. shift p) (polygonCorners (level cell))
+            [ Vec3 x y z
+            | v <- polygonCorners (level cell)
+            , let Vec2 x y = v +. heightScale *. shift v
+            , let z = heightScale * heightField v
             ]
         bottom = levelAt 0 bottomLevel
         h = max 0 . minimum $ [heightField (p +. 0.5 *. shift p) | p <- polygonCorners cell]
