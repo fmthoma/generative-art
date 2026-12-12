@@ -14,6 +14,7 @@ import Draw.ThreeD
 import qualified Graphics.Rendering.Cairo as C
 import qualified PoissonDisc as PD
 import Numerics.VectorAnalysis (grad)
+import Debug.Trace (traceShowId)
 
 
 
@@ -23,9 +24,9 @@ picHeight = 280
 
 main :: IO ()
 main = do
-    showcaseVoronoi
-    showcaseVoronoiSmall
-    showcaseVogel
+    --showcaseVoronoi
+    --showcaseVoronoiSmall
+    --showcaseVogel
     showcasePoissonDisc
 
 showcaseVoronoi :: IO ()
@@ -139,13 +140,14 @@ showcasePoissonDisc = do
 
     let -- both height and radius
         perlinField :: Vec2 -> Double
-        perlinField p = 0.5 + perlin2 perlinParams p
+        --perlinField p = 0.5 + perlin2 perlinParams p
+        perlinField p = exp (perlin2 perlinParams p)
 
         perlinParams :: PerlinParameters
-        perlinParams = def { _perlinFrequency = 1 / 20, _perlinOctaves = 2, _perlinSeed = 23 }
+        perlinParams = def { _perlinFrequency = 1 / 25, _perlinOctaves = 3, _perlinSeed = 29 }
 
     let bb = boundingBox (Vec2 0 0, Vec2 width height)
-        r0 = 8
+        r0 = 4
         samplingProps = PD.PoissonDiscParams
             { _poissonShape = bb
             , _poissonRadius = r0 *. perlinField
@@ -155,7 +157,7 @@ showcasePoissonDisc = do
 
     let voronoi = clipCellsToBox bb $ voronoiCells $ delaunayTriangulation points
         cells = bottomLevel <$> voronoi
-        blocks = cellBlock (12 *. perlinField) ((-20) *. grad perlinField) <$> V.toList voronoi
+        blocks = cellBlock (6 *. perlinField) ((-20) *. grad perlinField) <$> V.toList voronoi
 
     draw2d "poisson-disc" (V.toList cells)
     drawIsometric "poisson-disc" blocks
@@ -219,9 +221,10 @@ cellBlock heightField shift cell =
             ]
         bottom = levelAt 0 bottomLevel
         h = max 0 . minimum $ [heightField (p +. 0.5 *. shift p) | p <- polygonCorners cell]
-        middle = levelAt 0.5 (middleLevel h)
+        middle1 = levelAt 0.4 (middleLevel h)
+        middle2 = levelAt 0.6 (middleLevel h)
         top = levelAt 1 topLevel
-        Solid walls = loft [bottom, middle, top]
+        Solid walls = loft [bottom, middle1, middle2, top]
         Polygon3 bottomCorners = bottom
     in  Solid (Polygon3 (reverse bottomCorners) : top : walls)
 
@@ -237,9 +240,9 @@ middleLevel h cell = chaikin 0.33 . chaikin 0.33 $ transform (scaleAround (polyg
 -- approaches 1 for flat blocks, and asymptotically approaches @minScale@
 -- for large @h@.
 middleShrinkFactor :: Double -> Polygon -> Double
-middleShrinkFactor h cell = minScale + (1 - minScale) * logistic (-5) 1 (h / a)
+middleShrinkFactor h cell = minScale + (1 - minScale) * logistic (-8) 1 (h / a)
   where
-    minScale = 0.2
+    minScale = 0.1
     a = sqrt (polygonArea cell)
 
 -- | The logistic function, cf. <https://en.wikipedia.org/wiki/Logistic_function>:
