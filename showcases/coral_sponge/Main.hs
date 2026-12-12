@@ -15,24 +15,62 @@ import qualified Graphics.Rendering.Cairo as C
 
 
 
-width, height :: Num a => a
-width = 160
-height = 80
-
 picWidth, picHeight :: Num a => a
 picWidth = 480
 picHeight = 280
 
-count :: Integral a => a
-count = (width * height) `div` 50
-
 main :: IO ()
 main = do
     showcaseVoronoi
+    showcaseVoronoiSmall
     showcaseVogel
 
 showcaseVoronoi :: IO ()
 showcaseVoronoi = do
+    let width, height :: Num a => a
+        width = 160
+        height = 80
+        count = (width * height) `div` 50
+
+    gen <- initialize (V.fromList [width, height, count])
+    let -- constructed so that we have roughly `count` points
+        adaptiveRadius = sqrt (0.75 * width * height / fromIntegral count)
+        bb = boundingBox [zero, Vec2 width height]
+        poissonK = 4
+        relax = V.toList . lloydRelaxation bb 1
+
+        -- | Height of the terrain above the drawing plane.
+        heightField :: Vec2 -> Double
+        heightField p = 8 + 12 * perlin2 perlinParams p
+
+        perlinParams :: PerlinParameters
+        perlinParams = def { _perlinFrequency = 1 / 80, _perlinOctaves = 5, _perlinSeed = 42 }
+
+        -- | Shift in xy direction given by two perlin noise fields, one for each
+        -- direction. Both use the same parameters, but different seeds.
+        perlinShift :: Vec2 -> Vec2
+        perlinShift p = 8 *. Vec2 (perlin2 shiftParamsX p) (perlin2 shiftParamsY p)
+          where
+            shiftParamsX = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 100 }
+            shiftParamsY = def { _perlinFrequency = 1 / 80, _perlinOctaves = 2, _perlinSeed = 101 }
+
+    points <- relax . relax . relax <$> poissonDisc gen bb adaptiveRadius poissonK
+
+    let voronoi = clipCellsToBox bb $ voronoiCells $ delaunayTriangulation points
+
+    let cells = bottomLevel <$> voronoi
+        blocks = cellBlock heightField perlinShift <$> V.toList voronoi
+
+    draw2d "voronoi" (V.toList cells)
+    drawIsometric "voronoi" blocks
+    export3D "voronoi" blocks
+
+showcaseVoronoiSmall :: IO ()
+showcaseVoronoiSmall = do
+    let width, height :: Num a => a
+        width = 20
+        height = 20
+        count = 3 * (width * height) `div` 50
     gen <- initialize (V.fromList [width, height, count])
     let -- constructed so that we have roughly `count` points
         adaptiveRadius = sqrt (0.75 * width * height / fromIntegral count)
@@ -62,17 +100,15 @@ showcaseVoronoi = do
     let cells = bottomLevel <$> voronoi
         blocks = cellBlock heightField perlinShift <$> V.toList voronoi
 
-    render "coral-sponge.svg" width height $ do
-        C.setLineWidth 0.2
-        for_ cells $ \cell -> do
-            sketch cell
-            C.stroke
-
-    drawIsometric "voronoi" blocks
-    export3D "voronoi" blocks
+    draw2d "voronoi-small" (V.toList cells)
+    drawIsometric "voronoi-small" blocks
+    export3D "voronoi-small" blocks
 
 showcaseVogel :: IO ()
 showcaseVogel = do
+    let width, height :: Num a => a
+        width = 160
+        height = 80
     let extents = boundingBox [Vec2 0 0, Vec2 width height]
         center = Vec2 (width/2) (height/2)
         seeds = filter (`insideBoundingBox` extents) $ vogel VogelSamplingParams
@@ -89,6 +125,15 @@ showcaseVogel = do
     drawIsometric "vogel" blocks
     export3D "vogel" blocks
 
+draw2d :: String -> [Polygon] -> IO ()
+draw2d name cells = render (printf "coral-sponge_%s.svg" name) (round width) (round height) $ do
+    C.setLineWidth 0.2
+    for_ cells $ \cell -> do
+        sketch cell
+        C.stroke
+  where
+    (width, height) = boundingBoxSize (boundingBox cells)
+
 
 drawIsometric :: String -> [Solid] -> IO ()
 drawIsometric name blocks = do
@@ -102,7 +147,7 @@ drawIsometric name blocks = do
         scaleFactor = min ((picWidth - 2 * margin) / (xMax - xMin)) ((picHeight - 2 * margin) / (yMax - yMin))
         Vec2 centerX centerY = boundingBoxCenter bb2D
 
-    render (printf "coral-sponge-%s-3d.svg" name) picWidth picHeight $ do
+    render (printf "coral-sponge_%s_3d.svg" name) picWidth picHeight $ do
         C.translate (picWidth / 2) (picHeight / 2)
         C.scale scaleFactor scaleFactor
         C.translate (- centerX) (- centerY)
@@ -116,8 +161,8 @@ drawIsometric name blocks = do
 
 export3D :: String -> [Solid] -> IO ()
 export3D name blocks = do
-    writeSolidsOBJ (printf "out/coral_sponge_%s.obj" name) blocks
-    writeSolidsSTL (printf "out/coral_sponge_%s.stl" name) blocks
+    writeSolidsOBJ (printf "out/coral-sponge_%s.obj" name) blocks
+    writeSolidsSTL (printf "out/coral-sponge_%s.stl" name) blocks
 
 -- | A cell becomes a block: the cell polygon is shrunk and smoothed separately
 -- for each level (see 'bottomLevel', 'middleLevel', 'topLevel'), and the
