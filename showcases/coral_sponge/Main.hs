@@ -99,10 +99,12 @@ showcaseVoronoiSmall = do
 
     let cells = bottomLevel <$> voronoi
         blocks = cellBlock heightField perlinShift <$> V.toList voronoi
+        baseBlocks = extrude (Vec3 0 0 0.05) . toPolygon3 . shrinkPolygon 0.05 <$> V.toList voronoi
 
     draw2d "voronoi-small" (V.toList cells)
     drawIsometric "voronoi-small" blocks
     export3D "voronoi-small" blocks
+    export3D "voronoi-small-base" baseBlocks
 
 showcaseVogel :: IO ()
 showcaseVogel = do
@@ -219,6 +221,9 @@ solidFaces (Solid faces) = faces
 
 polygon3Centroid :: Polygon3 -> Vec3
 polygon3Centroid (Polygon3 ps) = (1 / fromIntegral (length ps)) *. vsum ps
+
+toPolygon3 :: Polygon -> Polygon3
+toPolygon3 (Polygon ps) = Polygon3 [ Vec3 x y 0 | Vec2 x y <- ps ]
 
 zOf :: Vec3 -> Double
 zOf (Vec3 _ _ z) = z
