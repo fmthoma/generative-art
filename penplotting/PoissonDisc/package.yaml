@@ -25,6 +25,9 @@ dependencies:
     - transformers
     - vector
 
+library:
+    source-dirs: .
+
 executables:
     penplotting-poisson-disc:
         main: Main.hs

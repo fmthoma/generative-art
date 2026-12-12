@@ -13,6 +13,7 @@ default-extensions:
 
 dependencies:
     - generative-art
+    - penplotting-poisson-disc
     - base
     - cairo
     - containers

@@ -12,6 +12,8 @@ import Geometry.ThreeD
 import Draw
 import Draw.ThreeD
 import qualified Graphics.Rendering.Cairo as C
+import qualified PoissonDisc as PD
+import Numerics.VectorAnalysis (grad)
 
 
 
@@ -24,6 +26,7 @@ main = do
     showcaseVoronoi
     showcaseVoronoiSmall
     showcaseVogel
+    showcasePoissonDisc
 
 showcaseVoronoi :: IO ()
 showcaseVoronoi = do
@@ -126,6 +129,37 @@ showcaseVogel = do
             <$> cells
     drawIsometric "vogel" blocks
     export3D "vogel" blocks
+
+showcasePoissonDisc :: IO ()
+showcasePoissonDisc = do
+    let width, height :: Num a => a
+        width = 44
+        height = 44
+    gen <- initialize (V.fromList [1237])
+
+    let -- both height and radius
+        perlinField :: Vec2 -> Double
+        perlinField p = 0.5 + perlin2 perlinParams p
+
+        perlinParams :: PerlinParameters
+        perlinParams = def { _perlinFrequency = 1 / 20, _perlinOctaves = 2, _perlinSeed = 23 }
+
+    let bb = boundingBox (Vec2 0 0, Vec2 width height)
+        r0 = 8
+        samplingProps = PD.PoissonDiscParams
+            { _poissonShape = bb
+            , _poissonRadius = r0 *. perlinField
+            , _poissonK = 100
+            }
+    points <- fmap (\(v, _, _) -> v) <$> PD.poissonDisc gen samplingProps
+
+    let voronoi = clipCellsToBox bb $ voronoiCells $ delaunayTriangulation points
+        cells = bottomLevel <$> voronoi
+        blocks = cellBlock (12 *. perlinField) ((-20) *. grad perlinField) <$> V.toList voronoi
+
+    draw2d "poisson-disc" (V.toList cells)
+    drawIsometric "poisson-disc" blocks
+    export3D "poisson-disc" blocks
 
 draw2d :: String -> [Polygon] -> IO ()
 draw2d name cells = render (printf "coral-sponge_%s.svg" name) (round width) (round height) $ do

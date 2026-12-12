@@ -18,6 +18,32 @@ source-repository head
   type: git
   location: https://github.com/quchen/generative-art
 
+library
+  exposed-modules:
+      Main
+      PoissonDisc
+  other-modules:
+      Paths_penplotting_poisson_disc
+  hs-source-dirs:
+      ./
+  default-extensions:
+      LambdaCase
+      OverloadedStrings
+      RecordWildCards
+  build-depends:
+      base
+    , cairo
+    , containers
+    , data-default-class
+    , generative-art
+    , heaps
+    , mwc-random
+    , primitive
+    , text
+    , transformers
+    , vector
+  default-language: Haskell2010
+
 executable penplotting-poisson-disc
   main-is: Main.hs
   other-modules:
