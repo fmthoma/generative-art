@@ -1,5 +1,7 @@
 module Main (main) where
+import Control.Monad (guard)
 import Data.List (sortOn)
+import Data.Ord (comparing)
 import Geometry.Algorithms.Sampling
 import Geometry.Algorithms.Sampling.Vogel
 import System.Random.MWC
@@ -60,7 +62,7 @@ showcaseVoronoi = do
 
     points <- relax . relax . relax <$> poissonDisc gen bb adaptiveRadius poissonK
 
-    let voronoi = clipCellsToBox bb $ voronoiCells $ delaunayTriangulation points
+    let voronoi = enforceMinimumEdgeLength 1 <$> clipCellsToBox bb (voronoiCells (delaunayTriangulation points))
 
     let cells = bottomLevel <$> voronoi
         blocks = cellBlock heightField perlinShift <$> V.toList voronoi
@@ -99,7 +101,7 @@ showcaseVoronoiSmall = do
 
     points <- relax . relax . relax <$> poissonDisc gen bb adaptiveRadius poissonK
 
-    let voronoi = clipCellsToBox bb $ voronoiCells $ delaunayTriangulation points
+    let voronoi = enforceMinimumEdgeLength 1 <$> clipCellsToBox bb (voronoiCells (delaunayTriangulation points))
 
     let cells = bottomLevel <$> voronoi
         blocks = cellBlock heightField perlinShift <$> V.toList voronoi
@@ -123,7 +125,7 @@ showcaseVogel = do
             , _vogelDensity = 500 / width^2
             }
         delaunay = delaunayTriangulation seeds
-        cells = V.toList $ clipCellsToBox extents $ voronoiCells delaunay
+        cells = V.toList $ enforceMinimumEdgeLength 1 <$> clipCellsToBox extents (voronoiCells delaunay)
         blocks = cellBlock
                 (\vec -> 2 + 14 * exp (- 0.0005 * normSquare (vec -. center)))
                 (\vec -> 0.5 * exp (- 0.001 * normSquare (vec -. center)) *. (vec -. center))
@@ -154,13 +156,15 @@ showcasePoissonDisc = do
             }
     points <- fmap (\(v, _, _) -> v) <$> PD.poissonDisc gen samplingProps
 
-    let voronoi = clipCellsToBox bb $ voronoiCells $ delaunayTriangulation points
-        cells = bottomLevel <$> voronoi
-        blocks = cellBlock (10 *. heightField) ((-20) *. grad heightField) <$> V.toList voronoi
+    let voronoi = clipCellsToBox bb (voronoiCells (delaunayTriangulation points))
+        cells = enforceMinimumEdgeLength 1 . shrinkPolygon 0.2 <$> voronoi
+        blocks = cellBlock (10 *. heightField) ((-20) *. grad heightField) <$> V.toList cells
+        baseBlocks = extrude (Vec3 0 0 0.1) . toPolygon3 . shrinkPolygon 0.025 <$> V.toList voronoi
 
-    draw2d "poisson-disc" (V.toList cells)
+    draw2d "poisson-disc" (bottomLevel <$> V.toList cells)
     drawIsometric "poisson-disc" blocks
     export3D "poisson-disc" blocks
+    export3D "poisson-disc-base" baseBlocks
 
 draw2d :: String -> [Polygon] -> IO ()
 draw2d name cells = render (printf "coral-sponge_%s.svg" name) (round width) (round height) $ do
@@ -169,7 +173,7 @@ draw2d name cells = render (printf "coral-sponge_%s.svg" name) (round width) (ro
         sketch cell
         C.stroke
   where
-    (width, height) = boundingBoxSize (boundingBox cells)
+    (width, height) = (160, 80)--boundingBoxSize (boundingBox cells)
 
 
 drawIsometric :: String -> [Solid] -> IO ()
@@ -228,8 +232,8 @@ cellBlock heightField shift cell =
     in  Solid (Polygon3 (reverse bottomCorners) : top : walls)
 
 bottomLevel, topLevel :: Polygon -> Polygon
-bottomLevel cell = chaikin 0.25 . chaikin 0.1 $ transform (scaleAround (polygonCentroid cell) 0.95) cell
-topLevel cell = chaikin 0.25 . chaikin 0.2 $ transform (scaleAround (polygonCentroid cell) 0.9) cell
+bottomLevel cell = chaikin 0.25 . chaikin 0.1 $ cell
+topLevel cell = chaikin 0.25 . chaikin 0.2 $ transform (scaleAround (polygonCentroid cell) 0.95) cell
 middleLevel :: Double -> Polygon -> Polygon
 middleLevel h cell = chaikin 0.33 . chaikin 0.33 $ transform (scaleAround (polygonCentroid cell) (middleShrinkFactor h cell)) cell
 
@@ -250,6 +254,152 @@ middleShrinkFactor h cell = minScale + (1 - minScale) * logistic (-8) 1 (h / a)
 -- > f(x) = 1 / (1 + exp (-k * (x - x0)))
 logistic :: Double -> Double -> Double -> Double
 logistic k x0 x = 1 / (1 + exp (-k * (x - x0)))
+
+-- | Impose a minimum edge length on a polygon: every maximal run of
+-- consecutive edges shorter than the minimum is cut away, together with
+-- parts of the two adjacent edges, and replaced by a single new edge of
+-- exactly the minimum length. The new edge bisects the directions of the
+-- adjacent edges, so the two new corners have equal angles which are not
+-- acute.
+--
+-- A short edge that sits between two convex corners cannot be cut this
+-- way: the bisector edge would leave the polygon. Such edges are harmless
+-- (the Chaikin smoothing rounds convex corners anyway) and are left
+-- untouched. Microscopic edges (below a tenth of the minimum length) are
+-- collapsed into a single corner instead; the shift is too small to be
+-- visible.
+--
+-- Shorter edges cause very sharp corners which would survive even the
+-- Chaikin smoothing, so this should be called on the cell polygons before
+-- any other transformation. This is not idempotent: the shortened stubs
+-- and convex leftovers it leaves behind would be attacked again by a
+-- second call.
+enforceMinimumEdgeLength :: Double -> Polygon -> Polygon
+enforceMinimumEdgeLength minLen poly@(Polygon ps)
+    | n < 3 = poly
+    | otherwise = Polygon (mergeMicro epsilon (map fst (cutShortRuns minLen (zip ps (repeat True)))))
+  where
+    n = length ps
+    epsilon = 0.1 * minLen
+
+-- | A polygon corner, tagged 'True' if it is an original corner of the
+-- polygon, and 'False' if it was created by a cut or a collapse. Only
+-- edges between two original corners are ever cut, so the stubs left
+-- behind by a cut are never cut again.
+type TaggedCorner = (Vec2, Bool)
+
+-- | Collapse every edge shorter than the given length into a single corner
+-- at its midpoint, shortest first, until none is left. Corners move by at
+-- most half the threshold, so for microscopic thresholds this is not
+-- visible.
+mergeMicro :: Double -> [Vec2] -> [Vec2]
+mergeMicro epsilon = go
+  where
+    go qs = maybe qs go (mergeOne qs)
+
+    mergeOne qs
+        | m <= 3 || null short = Nothing
+        | otherwise = Just (0.5 *. (b +. c) : drop 2 (take m (drop shortest (cycle qs))))
+      where
+        m = length qs
+        at k = qs !! (k `mod` m)
+        short = [ k | k <- [0 .. m - 1], normSquare (at (k + 1) -. at k) < epsilon ^ 2 ]
+        shortest = minimumBy (comparing (\k -> normSquare (at (k + 1) -. at k))) short
+        b = at shortest
+        c = at (shortest + 1)
+
+-- | Replace every maximal run of consecutive edges that are shorter than
+-- the minimum edge length by a single new edge, cutting into the two
+-- adjacent edges (see 'cutShortEdge'). Runs are processed one after
+-- another; a run whose cut does not fit is left untouched, unless it is a
+-- single microscopic edge, which is collapsed instead: for convex or
+-- degenerate corners no cut exists at all, and the collapse is too small
+-- to be visible.
+cutShortRuns :: Double -> [TaggedCorner] -> [TaggedCorner]
+cutShortRuns minLen = go 0
+  where
+    epsilon = 0.1 * minLen
+
+    go :: Int -> [TaggedCorner] -> [TaggedCorner]
+    go from qs = case findRun from qs of
+        Nothing -> qs
+        Just (i, k) -> case cutRun qs i k of
+            Just (b', c') ->
+                go 2 (b' : c' : drop (k + 1) (take m (drop i (cycle qs))))
+            Nothing
+                | k == 1, m > 3, normSquare (fst (at (i + 1)) -. fst (at i)) < epsilon ^ 2 ->
+                    go 1 ((0.5 *. (fst (at i) +. fst (at (i + 1))), False) : drop 2 (take m (drop i (cycle qs))))
+                | otherwise ->
+                    go (i + k) qs
+          where
+            m = length qs
+            at j = qs !! (j `mod` m)
+
+    -- Find the first run of consecutive short edges between two original
+    -- corners each, starting the search at edge @from@ (edges are indexed
+    -- cyclically, edge @i@ connecting corners @i@ and @i + 1@). Returns
+    -- the index of the first edge and the length of the run.
+    findRun :: Int -> [TaggedCorner] -> Maybe (Int, Int)
+    findRun from qs = case [ i | i <- [from .. m - 1], isCandidate i ] of
+        [] -> Nothing
+        (i : _) -> Just (i, grow i 1)
+      where
+        m = length qs
+        at k = qs !! (k `mod` m)
+        isCandidate i = isShort i && snd (at i) && snd (at (i + 1))
+        isShort i = normSquare (fst (at (i + 1)) -. fst (at i)) < (0.999 * minLen) ^ 2
+        grow i k
+            | k >= m - 2 = k
+            | isCandidate (i + k) = grow i (k + 1)
+            | otherwise = k
+
+    -- Cut away the run of edges @i@ to @i + k - 1@ (corners @i@ to
+    -- @i + k@), replacing them with a single new edge.
+    cutRun :: [TaggedCorner] -> Int -> Int -> Maybe (TaggedCorner, TaggedCorner)
+    cutRun qs i k = do
+        let m = length qs
+            at j = qs !! (j `mod` m)
+        (b', c') <- cutShortEdge minLen (fst (at (i - 1))) (fst (at i)) (fst (at (i + k))) (fst (at (i + k + 1)))
+        pure ((b', False), (c', False))
+
+-- | Cut away the short edge @b – c@ -- or a whole run of consecutive short
+-- edges, with @b@ and @c@ its first and last corner -- and replace it with
+-- a longer edge @b' – c'@ of exactly the minimum edge length, where
+-- @b\'@ lies on the edge @a – b@ and @c\'@ on the edge @c – d@. The
+-- direction of the new edge bisects the directions of the two adjacent
+-- edges, hence the new edge makes equal angles with both, which avoids
+-- acute corners.
+--
+-- The cut must fit into the adjacent edges: @b'@ and @c'@ must lie between
+-- their endpoints. The remaining stubs may end up shorter than the minimum
+-- edge length. Fails if no such cut exists, e.g. when the short edge sits
+-- between two convex corners and the bisector edge would leave the polygon.
+cutShortEdge :: Double -> Vec2 -> Vec2 -> Vec2 -> Vec2 -> Maybe (Vec2, Vec2)
+cutShortEdge minLen a b c d = do
+    let e1 = b -. a
+        e2 = d -. c
+        len1 = norm e1
+        len2 = norm e2
+    guard (len1 > eps)
+    guard (len2 > eps)
+    let d1 = e1 /. len1 -- direction of the edge a – b
+        d2 = e2 /. len2 -- direction of the edge c – d
+        bis = d1 +. d2
+    guard (norm bis > eps) -- adjacent edges doubling back on each other
+    let u = bis /. norm bis -- bisector of the adjacent edge directions
+        -- Solve @c' -. b' = minLen *. u@ with @b' = b -. t *. d1@ and @c' = c +. s *. d2@.
+        w = minLen *. u +. (b -. c)
+        discriminant = cross d2 d1
+    guard (abs discriminant > eps) -- adjacent edges parallel to each other
+    let t = cross d2 w /. discriminant
+        s = cross w d1 /. discriminant
+    -- The cuts must fit into the adjacent edges; the remaining stubs
+    -- may end up shorter than the minimum edge length.
+    guard (t >= 0 && t <= len1)
+    guard (s >= 0 && s <= len2)
+    pure (b -. t *. d1, c +. s *. d2)
+  where
+    eps = 1e-9
 
 polygonCorners :: Polygon -> [Vec2]
 polygonCorners (Polygon ps) = ps
