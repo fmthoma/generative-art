@@ -134,30 +134,29 @@ showcaseVogel = do
 showcasePoissonDisc :: IO ()
 showcasePoissonDisc = do
     let width, height :: Num a => a
-        width = 44
-        height = 44
+        width = 160
+        height = 80
     gen <- initialize (V.fromList [1237])
 
-    let -- both height and radius
-        perlinField :: Vec2 -> Double
-        --perlinField p = 0.5 + perlin2 perlinParams p
-        perlinField p = exp (perlin2 perlinParams p)
+    let samplingField, heightField :: Vec2 -> Double
+        samplingField p = exp (perlin2 perlinParams { _perlinOctaves = 3 } p)
+        heightField p   = exp (perlin2 perlinParams { _perlinOctaves = 2 } p)
 
         perlinParams :: PerlinParameters
-        perlinParams = def { _perlinFrequency = 1 / 25, _perlinOctaves = 3, _perlinSeed = 29 }
+        perlinParams = def { _perlinFrequency = 1 / 25, _perlinSeed = 6 }
 
     let bb = boundingBox (Vec2 0 0, Vec2 width height)
-        r0 = 4
+        r0 = 5
         samplingProps = PD.PoissonDiscParams
             { _poissonShape = bb
-            , _poissonRadius = r0 *. perlinField
+            , _poissonRadius = r0 *. samplingField
             , _poissonK = 100
             }
     points <- fmap (\(v, _, _) -> v) <$> PD.poissonDisc gen samplingProps
 
     let voronoi = clipCellsToBox bb $ voronoiCells $ delaunayTriangulation points
         cells = bottomLevel <$> voronoi
-        blocks = cellBlock (6 *. perlinField) ((-20) *. grad perlinField) <$> V.toList voronoi
+        blocks = cellBlock (10 *. heightField) ((-20) *. grad heightField) <$> V.toList voronoi
 
     draw2d "poisson-disc" (V.toList cells)
     drawIsometric "poisson-disc" blocks
@@ -242,7 +241,7 @@ middleLevel h cell = chaikin 0.33 . chaikin 0.33 $ transform (scaleAround (polyg
 middleShrinkFactor :: Double -> Polygon -> Double
 middleShrinkFactor h cell = minScale + (1 - minScale) * logistic (-8) 1 (h / a)
   where
-    minScale = 0.1
+    minScale = 0.2
     a = sqrt (polygonArea cell)
 
 -- | The logistic function, cf. <https://en.wikipedia.org/wiki/Logistic_function>:
